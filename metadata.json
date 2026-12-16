@@ -1,0 +1,6 @@
+{
+  "name": "Ideal ERP",
+  "description": "School Management System for Ideal English Medium High School with Management, Teacher, and Parent portals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Ideal ERP</string>
+    <string name="school_full_name">Ideal English Medium High School</string>
+    <string name="school_subtitle">English Medium • Nursery to Class 10</string>
+    <string name="login_welcome_title">Campus Portal Sign In</string>
+    <string name="login_welcome_subtitle">Sign in with your school-issued account to access your role-specific dashboard.</string>
+    <string name="email_label">Email Address</string>
+    <string name="password_label">Password</string>
+    <string name="sign_in_button">Sign In</string>
+    <string name="sign_out_button">Sign Out</string>
+    <string name="sandbox_mode_badge">Sample Sandbox Mode</string>
+    <string name="supabase_connected_badge">Supabase Live</string>
+    <string name="sandbox_notice_title">Supabase Credentials Not Configured</string>
+    <string name="sandbox_notice_body">Set SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio Secrets to connect live PostgreSQL &amp; Auth. You can explore Phase 1 role dashboards below using synthetic sample accounts.</string>
+    <string name="demo_accounts_title">Sample Sandbox Accounts (Testing Only)</string>
+    <string name="role_management">Management / Principal</string>
+    <string name="role_teacher">Teacher Portal</string>
+    <string name="role_parent">Parent Portal</string>
+    <string name="error_invalid_credentials">Invalid email or password. Please verify your credentials.</string>
+    <string name="error_empty_fields">Please enter both email address and password.</string>
+    <string name="error_unauthorized_role">Your account does not have an assigned ERP role yet. Contact school management.</string>
+    <string name="currency_inr">₹</string>
+</resources>
