@@ -13,6 +13,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +22,22 @@ interface SupabaseApiService {
     @POST("auth/v1/token?grant_type=password")
     suspend fun signInWithPassword(
         @Body request: PasswordSignInRequest,
+    ): Response<SupabaseAuthResponseDto>
+
+    @PUT("auth/v1/user")
+    suspend fun updateUserPassword(
+        @Header("Authorization") bearerToken: String,
+        @Body request: UpdateUserPasswordRequest,
+    ): Response<SupabaseAuthUserDto>
+
+    @POST("auth/v1/otp")
+    suspend fun requestPhoneRecoveryOtp(
+        @Body request: PhoneRecoveryOtpRequest,
+    ): Response<Unit>
+
+    @POST("auth/v1/verify")
+    suspend fun verifyPhoneRecoveryOtp(
+        @Body request: PhoneRecoveryVerifyRequest,
     ): Response<SupabaseAuthResponseDto>
 
     @POST("auth/v1/logout")
@@ -32,7 +49,7 @@ interface SupabaseApiService {
     suspend fun getProfile(
         @Header("Authorization") bearerToken: String,
         @Query("id") idFilter: String,
-        @Query("select") select: String = "id,full_name,email,is_active",
+        @Query("select") select: String = "id,full_name,email,phone,is_active",
     ): Response<List<ProfileDto>>
 
     @GET("rest/v1/user_roles")
@@ -45,7 +62,7 @@ interface SupabaseApiService {
     @GET("rest/v1/school_settings")
     suspend fun getSchoolSettings(
         @Header("Authorization") bearerToken: String,
-        @Query("select") select: String = "school_name,currency_symbol",
+        @Query("select") select: String = "school_name,principal_name,currency_symbol",
         @Query("limit") limit: Int = 1,
     ): Response<List<SchoolSettingsDto>>
 

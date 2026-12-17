@@ -53,12 +53,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.example.core.export.ErpReportExporter
+import com.example.core.security.PhoneNumberNormalizer
 import com.example.domain.model.AdminReportsState
 import com.example.domain.model.ErpReportType
 import com.example.domain.model.FeeManagementState
 import com.example.domain.model.GradeBand
 import com.example.domain.model.ManagementDirectoryState
+import com.example.domain.model.NewUserAccountDraft
 import com.example.domain.model.SchoolSettingsConfig
 import com.example.domain.model.UserRole
 import com.example.domain.model.UserSession
@@ -67,6 +73,8 @@ import com.example.ui.components.AnnouncementCard
 import com.example.ui.components.ErpDropdownSelector
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CrimsonContainer
+import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.viewmodel.AdminReportsViewModel
@@ -80,11 +88,13 @@ fun ManagementReportsAndAdminScreen(
     directory: ManagementDirectoryState,
     viewModel: AdminReportsViewModel,
     initialSubTab: Int = 0,
+    onPrincipalNameSynced: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
     var showAnnouncementDialog by remember { mutableStateOf(false) }
+    var showCreateAccountDialog by remember { mutableStateOf(false) }
     var roleChangeTarget by remember { mutableStateOf<Pair<String, UserRole>?>(null) }
 
     LaunchedEffect(Unit) {
@@ -110,6 +120,16 @@ fun ManagementReportsAndAdminScreen(
                 viewModel.publishAnnouncement(session, title, body, target) { showAnnouncementDialog = false }
             },
             onDismiss = { showAnnouncementDialog = false },
+        )
+    }
+
+    if (showCreateAccountDialog) {
+        CreateAuthorizedAccountDialog(
+            isSubmitting = adminState.isSubmitting,
+            onCreate = { draft ->
+                viewModel.createAuthorizedAccount(session, draft) { showCreateAccountDialog = false }
+            },
+            onDismiss = { showCreateAccountDialog = false },
         )
     }
 
@@ -216,6 +236,7 @@ fun ManagementReportsAndAdminScreen(
                 val settings = adminState.schoolSettings ?: SchoolSettingsConfig(
                     id = "settings-default",
                     schoolName = "Ideal English Medium High School",
+                    principalName = "Dr. Ananya Rao",
                     medium = "English",
                     currencyCode = "INR",
                     currencySymbol = "₹",
@@ -228,7 +249,7 @@ fun ManagementReportsAndAdminScreen(
                     SchoolSettingsEditorCard(
                         settings = settings,
                         isSubmitting = adminState.isSubmitting,
-                        onSave = { viewModel.saveSchoolSettings(session, it) },
+                        onSave = { viewModel.saveSchoolSettings(session, it, onPrincipalNameSynced) },
                     )
                 }
             }
@@ -261,7 +282,28 @@ fun ManagementReportsAndAdminScreen(
 
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text("User Permissions (RBAC)", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Authorized Accounts & RBAC", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Management creates and authorizes +91 mobile login accounts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            onClick = { showCreateAccountDialog = true },
+                            modifier = Modifier.testTag("create_authorized_account_button"),
+                        ) {
+                            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Authorize User")
+                        }
+                    }
                 }
                 items(adminState.permissions, key = { it.roleId }) { perm ->
                     Card(
@@ -269,21 +311,63 @@ fun ManagementReportsAndAdminScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(perm.fullName, style = MaterialTheme.typography.titleSmall)
-                                Text(perm.email.ifBlank { perm.userId }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(perm.fullName, style = MaterialTheme.typography.titleSmall)
+                                    val contactLabel = buildString {
+                                        if (perm.mobileNumber.isNotBlank()) {
+                                            append(PhoneNumberNormalizer.formatDisplay(perm.mobileNumber))
+                                        }
+                                        if (perm.email.isNotBlank()) {
+                                            if (isNotEmpty()) append(" • ")
+                                            append(perm.email)
+                                        }
+                                    }.ifBlank { perm.userId }
+                                    Text(contactLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.extraSmall) {
+                                    Text(
+                                        text = perm.role.displayLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
                             }
-                            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.extraSmall) {
-                                Text(
-                                    text = perm.role.displayLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    color = if (perm.isActive) EmeraldContainer else CrimsonContainer,
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                ) {
+                                    Text(
+                                        text = if (perm.isActive) "AUTHORIZED" else "SUSPENDED",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (perm.isActive) EmeraldSuccess else CrimsonError,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                                if (perm.userId != session.userId) {
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.setAccountActive(session, perm.roleId, perm.userId, !perm.isActive)
+                                        },
+                                        modifier = Modifier.testTag("toggle_account_active_${perm.roleId}"),
+                                    ) {
+                                        Text(if (perm.isActive) "Suspend" else "Authorize")
+                                    }
+                                }
                             }
                         }
                     }
@@ -321,11 +405,12 @@ private fun SchoolSettingsEditorCard(
     isSubmitting: Boolean,
     onSave: (SchoolSettingsConfig) -> Unit,
 ) {
-    var name by remember(settings.id) { mutableStateOf(settings.schoolName) }
-    var address by remember(settings.id) { mutableStateOf(settings.address) }
-    var phone by remember(settings.id) { mutableStateOf(settings.phone) }
-    var email by remember(settings.id) { mutableStateOf(settings.email) }
-    var gradeText by remember(settings.id) {
+    var name by remember(settings.id, settings.schoolName) { mutableStateOf(settings.schoolName) }
+    var principalName by remember(settings.id, settings.principalName) { mutableStateOf(settings.principalName) }
+    var address by remember(settings.id, settings.address) { mutableStateOf(settings.address) }
+    var phone by remember(settings.id, settings.phone) { mutableStateOf(settings.phone) }
+    var email by remember(settings.id, settings.email) { mutableStateOf(settings.email) }
+    var gradeText by remember(settings.id, settings.gradeScale) {
         mutableStateOf(settings.gradeScale.joinToString(", ") { "${it.label}:${it.minPercentage.toInt()}" })
     }
 
@@ -338,8 +423,15 @@ private fun SchoolSettingsEditorCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("School Profile & Grade Scale", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("School Profile, Principal & Grade Scale", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
+            OutlinedTextField(
+                value = principalName,
+                onValueChange = { principalName = it },
+                label = { Text("Principal Name * (shown on TC, Reports & Receipts)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("principal_name_input"),
+            )
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("School Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Campus Address") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Office Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -370,6 +462,7 @@ private fun SchoolSettingsEditorCard(
                     onSave(
                         settings.copy(
                             schoolName = name,
+                            principalName = principalName,
                             address = address,
                             phone = phone,
                             email = email,
@@ -384,6 +477,93 @@ private fun SchoolSettingsEditorCard(
             }
         }
     }
+}
+
+@Composable
+private fun CreateAuthorizedAccountDialog(
+    isSubmitting: Boolean,
+    onCreate: (NewUserAccountDraft) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var fullName by remember { mutableStateOf("") }
+    var mobileDigits by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(UserRole.TEACHER) }
+    var initialPassword by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create & Authorize Account", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Users log in directly with their registered +91 mobile number and password (no OTP required per login).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text("Full Name *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_account_name_input"),
+                )
+                OutlinedTextField(
+                    value = mobileDigits,
+                    onValueChange = { raw -> mobileDigits = raw.filter { it.isDigit() }.take(10) },
+                    label = { Text("Registered Mobile Number *") },
+                    prefix = { Text("+91 ", fontWeight = FontWeight.Bold) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_account_mobile_input"),
+                )
+                ErpDropdownSelector(
+                    label = "Authorized Role *",
+                    items = UserRole.entries,
+                    selectedItem = role,
+                    itemLabel = { it.displayLabel },
+                    onItemSelected = { role = it },
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = initialPassword,
+                    onValueChange = { initialPassword = it },
+                    label = { Text("Initial Password * (8+ chars, upper, lower, digit)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_account_password_input"),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onCreate(
+                        NewUserAccountDraft(
+                            fullName = fullName.trim(),
+                            mobileNumber = "+91$mobileDigits",
+                            email = email.trim(),
+                            role = role,
+                            initialPassword = initialPassword,
+                        )
+                    )
+                },
+                enabled = !isSubmitting,
+                modifier = Modifier.testTag("confirm_create_account_button"),
+            ) {
+                Text(if (isSubmitting) "Creating..." else "Create & Authorize")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

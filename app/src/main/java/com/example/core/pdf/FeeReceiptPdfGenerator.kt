@@ -192,11 +192,13 @@ object FeeReceiptPdfGenerator {
             canvas.drawText("Remarks: ${payment.notes}", 40f, y, bodyPaint)
         }
 
-        y = A4_HEIGHT - 100f
+        val principalName = com.example.data.sandbox.Phase5And6SandboxStore.getSchoolSettings().principalName
+        y = A4_HEIGHT - 108f
         canvas.drawLine(40f, y, 200f, y, borderPaint)
-        canvas.drawLine(375f, y, A4_WIDTH - 40f, y, borderPaint)
+        canvas.drawLine(365f, y, A4_WIDTH - 40f, y, borderPaint)
         canvas.drawText("Accounts Officer / Cashier", 52f, y + 16f, bodyPaint)
-        canvas.drawText("Principal / Authorized Signatory", 380f, y + 16f, bodyPaint)
+        canvas.drawText(principalName, 370f, y + 16f, boldPaint)
+        canvas.drawText("Principal / Authorized Signatory", 370f, y + 30f, bodyPaint)
 
         document.finishPage(page)
         return document

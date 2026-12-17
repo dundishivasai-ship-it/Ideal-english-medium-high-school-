@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Class
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
@@ -31,14 +33,19 @@ import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,10 +109,19 @@ fun ManagementDashboardContent(
     data: ManagementDashboardData,
     selectedTab: Int,
     isWideScreen: Boolean,
+    onUpdatePrincipalName: (String) -> Unit = {},
+    onOpenTransferCertificates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     when (selectedTab) {
-        0 -> ManagementOverviewTab(session, data, isWideScreen, modifier)
+        0 -> ManagementOverviewTab(
+            session = session,
+            data = data,
+            isWideScreen = isWideScreen,
+            onUpdatePrincipalName = onUpdatePrincipalName,
+            onOpenTransferCertificates = onOpenTransferCertificates,
+            modifier = modifier,
+        )
         1 -> ManagementModulesTab(modifier)
         else -> AnnouncementsTab(data.announcements, modifier)
     }
@@ -116,8 +132,23 @@ private fun ManagementOverviewTab(
     session: UserSession,
     data: ManagementDashboardData,
     isWideScreen: Boolean,
+    onUpdatePrincipalName: (String) -> Unit,
+    onOpenTransferCertificates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showPrincipalDialog by remember { mutableStateOf(false) }
+
+    if (showPrincipalDialog) {
+        EditPrincipalNameDialog(
+            currentName = data.principalName,
+            onSave = { newName ->
+                showPrincipalDialog = false
+                onUpdatePrincipalName(newName)
+            },
+            onDismiss = { showPrincipalDialog = false },
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -125,16 +156,65 @@ private fun ManagementOverviewTab(
     ) {
         item {
             PortalWelcomeBanner(
-                greetingName = session.fullName,
+                greetingName = data.principalName.ifBlank { session.fullName },
                 roleTitle = session.role.portalTitle,
                 metadataBadge = "Academic Year: ${data.academicYearLabel}",
             )
         }
 
         item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.School,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "School Principal",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = data.principalName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("dashboard_principal_name_text"),
+                        )
+                        Text(
+                            text = "Used on TC PDFs, Report Cards & Fee Receipts",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showPrincipalDialog = true },
+                        modifier = Modifier.testTag("change_principal_name_button"),
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Change")
+                    }
+                }
+            }
+        }
+
+        item {
             val columns = if (isWideScreen) 3 else 2
             val metrics = listOf(
-                Triple("Total Students", data.totalStudents.toString(), Icons.Filled.Groups to MaterialTheme.colorScheme.primary),
+                Triple("Active Students", data.totalStudents.toString(), Icons.Filled.Groups to MaterialTheme.colorScheme.primary),
+                Triple("Transferred (TC)", data.transferredStudentsCount.toString(), Icons.Filled.Description to AmberWarning),
                 Triple("Total Teachers", data.totalTeachers.toString(), Icons.Filled.School to MaterialTheme.colorScheme.secondary),
                 Triple("Total Classes", data.totalClasses.toString(), Icons.Filled.Class to GoldAcademic),
                 Triple("Today's Attendance", data.todayAttendancePercent, Icons.Filled.FactCheck to EmeraldSuccess),
@@ -164,6 +244,19 @@ private fun ManagementOverviewTab(
                         }
                     }
                 }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onOpenTransferCertificates,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_open_tc_button"),
+            ) {
+                Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Student Transfer Certificate (TC) & Archived Records")
             }
         }
 
@@ -840,6 +933,60 @@ private fun PortalWelcomeBanner(
             )
         }
     }
+}
+
+@Composable
+private fun EditPrincipalNameDialog(
+    currentName: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(currentName) { mutableStateOf(currentName) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change Principal Name", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Update the Principal's name. It will immediately update across the Dashboard, Transfer Certificate PDFs, Report Cards, and Fee Receipts.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; error = null },
+                    label = { Text("Principal Full Name *") },
+                    placeholder = { Text("e.g., Dr. Suresh Deshmukh") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_principal_name_input"),
+                )
+                if (error != null) {
+                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.trim().length < 2) {
+                        error = "Please enter at least 2 characters."
+                    } else {
+                        onSave(name.trim())
+                    }
+                },
+                modifier = Modifier.testTag("save_quick_principal_name_button"),
+            ) {
+                Text("Update Name")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

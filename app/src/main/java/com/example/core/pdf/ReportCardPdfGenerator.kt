@@ -175,11 +175,13 @@ object ReportCardPdfGenerator {
             boldBodyPaint,
         )
 
-        y = A4_HEIGHT - 90f
+        val principalName = com.example.data.sandbox.Phase5And6SandboxStore.getSchoolSettings().principalName
+        y = A4_HEIGHT - 96f
         canvas.drawLine(40f, y, 190f, y, borderPaint)
-        canvas.drawLine(390f, y, A4_WIDTH - 40f, y, borderPaint)
+        canvas.drawLine(370f, y, A4_WIDTH - 40f, y, borderPaint)
         canvas.drawText("Class Teacher", 75f, y + 16f, bodyPaint)
-        canvas.drawText("Principal", 445f, y + 16f, bodyPaint)
+        canvas.drawText(principalName, 375f, y + 16f, boldBodyPaint)
+        canvas.drawText("Principal", 375f, y + 30f, bodyPaint)
 
         document.finishPage(page)
         return document

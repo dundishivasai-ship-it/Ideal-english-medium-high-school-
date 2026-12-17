@@ -41,7 +41,8 @@ class Phase3TeacherRepository(
         val liveApi = api
         val liveCore = coreApi
         if (!isLive(session) || liveApi == null || liveCore == null) {
-            val (teacherId, assignments) = Phase3SandboxStore.getTeacherAssignments(session.email)
+            val identifier = session.mobileNumber.ifBlank { session.email }
+            val (teacherId, assignments) = Phase3SandboxStore.getTeacherAssignments(identifier)
             val students = Phase3SandboxStore.getScopedStudents(assignments)
             val firstSection = assignments.firstOrNull()?.sectionId.orEmpty()
             val roster = if (firstSection.isNotBlank()) {

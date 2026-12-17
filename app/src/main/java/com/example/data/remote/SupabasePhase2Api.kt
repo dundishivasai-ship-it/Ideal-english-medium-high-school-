@@ -90,7 +90,7 @@ interface SupabasePhase2Api {
     @GET("rest/v1/students")
     suspend fun listStudents(
         @Header("Authorization") bearerToken: String,
-        @Query("select") select: String = "id,admission_number,full_name,date_of_birth,gender,class_id,section_id,academic_year_id,admission_date,photo_url,address,emergency_contact,previous_school,is_archived,classes(name),sections(name),academic_years(name)",
+        @Query("select") select: String = "id,admission_number,full_name,date_of_birth,gender,class_id,section_id,academic_year_id,admission_date,photo_url,address,emergency_contact,previous_school,is_archived,status,classes(name),sections(name),academic_years(name)",
         @Query("order") order: String = "created_at.desc",
     ): Response<List<StudentFullDto>>
 
@@ -116,6 +116,28 @@ interface SupabasePhase2Api {
         @Query("id") idFilter: String,
         @Body body: StudentArchivePatchDto,
     ): Response<List<StudentFullDto>>
+
+    @PATCH("rest/v1/students")
+    suspend fun markStudentTransferred(
+        @Header("Authorization") bearerToken: String,
+        @Header("Prefer") prefer: String = "return=representation",
+        @Query("id") idFilter: String,
+        @Body body: StudentTransferPatchDto,
+    ): Response<List<StudentFullDto>>
+
+    @GET("rest/v1/transfer_certificates")
+    suspend fun listTransferCertificates(
+        @Header("Authorization") bearerToken: String,
+        @Query("select") select: String = "id,student_id,tc_number,issue_date,leaving_date,reason_for_leaving,conduct,remarks,fee_cleared,principal_name_snapshot,created_at",
+        @Query("order") order: String = "issue_date.desc",
+    ): Response<List<TransferCertificateDto>>
+
+    @POST("rest/v1/transfer_certificates")
+    suspend fun createTransferCertificate(
+        @Header("Authorization") bearerToken: String,
+        @Header("Prefer") prefer: String = "return=representation",
+        @Body body: TransferCertificateCreateDto,
+    ): Response<List<TransferCertificateDto>>
 
     @PATCH("rest/v1/students")
     suspend fun promoteStudent(

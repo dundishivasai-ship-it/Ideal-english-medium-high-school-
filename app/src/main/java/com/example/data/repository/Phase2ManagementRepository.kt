@@ -12,12 +12,14 @@ import com.example.data.remote.StudentAcademicRecordCreateDto
 import com.example.data.remote.StudentArchivePatchDto
 import com.example.data.remote.StudentFullDto
 import com.example.data.remote.StudentPromotionPatchDto
+import com.example.data.remote.StudentTransferPatchDto
 import com.example.data.remote.StudentUpsertDto
 import com.example.data.remote.SubjectCreateDto
 import com.example.data.remote.SupabasePhase2Api
 import com.example.data.remote.SupabasePhase2ClientFactory
 import com.example.data.remote.TeacherAssignmentCreateDto
 import com.example.data.remote.TeacherUpsertDto
+import com.example.data.remote.TransferCertificateCreateDto
 import com.example.data.sandbox.Phase2SandboxStore
 import com.example.domain.model.AcademicYearItem
 import com.example.domain.model.GenderOption
@@ -30,12 +32,16 @@ import com.example.domain.model.SchoolClassItem
 import com.example.domain.model.SectionItem
 import com.example.domain.model.StudentAcademicHistoryItem
 import com.example.domain.model.StudentDraft
+import com.example.domain.model.StudentHistoricalSnapshot
 import com.example.domain.model.StudentRecord
+import com.example.domain.model.StudentStatus
 import com.example.domain.model.SubjectItem
 import com.example.domain.model.TeacherAccountStatus
 import com.example.domain.model.TeacherAssignmentRecord
 import com.example.domain.model.TeacherDraft
 import com.example.domain.model.TeacherRecord
+import com.example.domain.model.TransferCertificateDraft
+import com.example.domain.model.TransferCertificateRecord
 import com.example.domain.model.UserSession
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -60,6 +66,15 @@ class Phase2ManagementRepository(
                 }
             }
             .maxOrNull() ?: 0
+        return prefix + String.format(Locale.US, "%04d", maxSeq + 1)
+    }
+
+    fun generateNextTcNumber(existingTcs: List<TransferCertificateRecord>): String {
+        val year = SimpleDateFormat("yyyy", Locale.US).format(Date())
+        val prefix = "TC-IEMHS-$year-"
+        val maxSeq = existingTcs.mapNotNull { tc ->
+            if (tc.tcNumber.startsWith(prefix)) tc.tcNumber.removePrefix(prefix).toIntOrNull() else null
+        }.maxOrNull() ?: 0
         return prefix + String.format(Locale.US, "%04d", maxSeq + 1)
     }
 
@@ -115,12 +130,46 @@ class Phase2ManagementRepository(
                 )
             }
 
-            val students = liveApi.listStudents(bearer).body().orEmpty().map { s ->
+            val rawStudents = liveApi.listStudents(bearer).body().orEmpty()
+            val rawTcs = runCatching { liveApi.listTransferCertificates(bearer).body().orEmpty() }.getOrDefault(emptyList())
+            val studentById = rawStudents.associateBy { it.id }
+
+            val transferCertificates = rawTcs.map { tc ->
+                val stu = studentById[tc.studentId]
+                val primaryLink = linksByStudent[tc.studentId]?.firstOrNull()
+                val primaryParent = primaryLink?.let { parentById[it.parentId] }
+                TransferCertificateRecord(
+                    id = tc.id,
+                    studentId = tc.studentId,
+                    admissionNumber = stu?.admissionNumber.orEmpty(),
+                    studentName = stu?.fullName.orEmpty(),
+                    dateOfBirth = stu?.dateOfBirth.orEmpty(),
+                    genderLabel = GenderOption.fromDb(stu?.gender ?: "other").label,
+                    parentName = primaryParent?.fullName.orEmpty(),
+                    className = stu?.classInfo?.name.orEmpty(),
+                    sectionName = stu?.sectionInfo?.name.orEmpty(),
+                    academicYearName = stu?.academicYearInfo?.name.orEmpty(),
+                    admissionDate = stu?.admissionDate.orEmpty(),
+                    tcNumber = tc.tcNumber,
+                    issueDate = tc.issueDate,
+                    leavingDate = tc.leavingDate,
+                    reasonForLeaving = tc.reasonForLeaving,
+                    conduct = tc.conduct?.ifBlank { "Good" } ?: "Good",
+                    remarks = tc.remarks.orEmpty(),
+                    feeCleared = tc.feeCleared,
+                    principalNameSnapshot = tc.principalNameSnapshot?.ifBlank { "Principal" } ?: "Principal",
+                    createdAtLabel = tc.createdAt?.take(16)?.replace('T', ' ').orEmpty(),
+                )
+            }
+            val tcByStudent = transferCertificates.associateBy { it.studentId }
+
+            val students = rawStudents.map { s ->
                 val primaryLink = linksByStudent[s.id]?.firstOrNull()
                 val primaryParent = primaryLink?.let { parentById[it.parentId] }
                 s.toDomain(
                     parentName = primaryParent?.fullName.orEmpty(),
                     parentMobile = primaryParent?.mobileNumber.orEmpty(),
+                    transferCertificate = tcByStudent[s.id],
                 )
             }
 
@@ -165,6 +214,7 @@ class Phase2ManagementRepository(
                 students = students,
                 teachers = teachers,
                 parents = parents,
+                transferCertificates = transferCertificates,
             )
         }
     }
@@ -333,6 +383,113 @@ class Phase2ManagementRepository(
                     remarks = it.remarks.orEmpty(),
                 )
             }
+        }
+    }
+
+    suspend fun loadStudentHistoricalSnapshot(
+        session: UserSession,
+        student: StudentRecord,
+    ): Result<StudentHistoricalSnapshot> {
+        val liveApi = api
+        if (!isLive(session) || liveApi == null) {
+            return Result.success(Phase2SandboxStore.getStudentHistoricalSnapshot(student.id))
+        }
+        return runCatching {
+            val history = loadStudentHistory(session, student.id).getOrDefault(emptyList())
+            StudentHistoricalSnapshot(
+                studentId = student.id,
+                academicHistory = history,
+                totalAttendanceDays = 0,
+                presentOrLateDays = 0,
+                attendancePercentage = 0.0,
+                examSummaries = emptyList(),
+                feeAccount = null,
+                payments = emptyList(),
+                transferCertificate = student.transferCertificate,
+            )
+        }
+    }
+
+    suspend fun issueTransferCertificate(
+        session: UserSession,
+        draft: TransferCertificateDraft,
+        student: StudentRecord,
+        principalName: String,
+    ): Result<TransferCertificateRecord> {
+        val liveApi = api
+        if (!isLive(session) || liveApi == null) {
+            return Phase2SandboxStore.issueTransferCertificate(draft, principalName)
+        }
+        val bearer = "Bearer ${session.accessToken}"
+        return runCatching {
+            val cleanTcNo = draft.tcNumber.trim()
+            if (cleanTcNo.isBlank() || draft.issueDate.isBlank() || draft.leavingDate.isBlank() || draft.reasonForLeaving.isBlank()) {
+                error("TC Number, issue date, leaving date, and reason for leaving are required.")
+            }
+            val createdResp = liveApi.createTransferCertificate(
+                bearer,
+                body = TransferCertificateCreateDto(
+                    studentId = student.id,
+                    tcNumber = cleanTcNo,
+                    issueDate = draft.issueDate.trim(),
+                    leavingDate = draft.leavingDate.trim(),
+                    reasonForLeaving = draft.reasonForLeaving.trim(),
+                    conduct = draft.conduct.trim().ifBlank { "Good" },
+                    remarks = draft.remarks.trim().ifBlank { null },
+                    feeCleared = true,
+                    principalNameSnapshot = principalName.trim().ifBlank { "Principal" },
+                    issuedBy = session.userId,
+                ),
+            )
+            if (!createdResp.isSuccessful) {
+                error("Unable to issue Transfer Certificate (verify TC number is unique).")
+            }
+            val dto = createdResp.body()?.firstOrNull() ?: error("Transfer Certificate record was not returned.")
+
+            val patchResp = liveApi.markStudentTransferred(
+                bearer,
+                idFilter = "eq.${student.id}",
+                body = StudentTransferPatchDto(status = "transferred", isArchived = true),
+            )
+            if (!patchResp.isSuccessful) error("TC created, but failed to update student status to Transferred.")
+
+            runCatching {
+                liveApi.createStudentAcademicRecord(
+                    bearer,
+                    body = StudentAcademicRecordCreateDto(
+                        studentId = student.id,
+                        academicYearId = student.academicYearId,
+                        classId = student.classId,
+                        sectionId = student.sectionId,
+                        status = "transferred",
+                        remarks = "TC $cleanTcNo issued (${draft.leavingDate.trim()}) — ${draft.reasonForLeaving.trim()}",
+                    ),
+                )
+            }
+            logAudit(liveApi, bearer, session.userId, "STUDENT_TRANSFERRED_TC_ISSUED", "transfer_certificates", dto.id)
+
+            TransferCertificateRecord(
+                id = dto.id,
+                studentId = student.id,
+                admissionNumber = student.admissionNumber,
+                studentName = student.fullName,
+                dateOfBirth = student.dateOfBirth,
+                genderLabel = student.gender.label,
+                parentName = student.parentName,
+                className = student.className,
+                sectionName = student.sectionName,
+                academicYearName = student.academicYearName,
+                admissionDate = student.admissionDate,
+                tcNumber = dto.tcNumber,
+                issueDate = dto.issueDate,
+                leavingDate = dto.leavingDate,
+                reasonForLeaving = dto.reasonForLeaving,
+                conduct = dto.conduct?.ifBlank { "Good" } ?: "Good",
+                remarks = dto.remarks.orEmpty(),
+                feeCleared = dto.feeCleared,
+                principalNameSnapshot = dto.principalNameSnapshot?.ifBlank { principalName } ?: principalName,
+                createdAtLabel = dto.createdAt?.take(16)?.replace('T', ' ').orEmpty(),
+            )
         }
     }
 
@@ -564,8 +721,17 @@ class Phase2ManagementRepository(
         }
     }
 
-    private fun StudentFullDto.toDomain(parentName: String, parentMobile: String): StudentRecord =
-        StudentRecord(
+    private fun StudentFullDto.toDomain(
+        parentName: String,
+        parentMobile: String,
+        transferCertificate: TransferCertificateRecord?,
+    ): StudentRecord {
+        val resolvedStatus = if (transferCertificate != null) {
+            StudentStatus.TRANSFERRED
+        } else {
+            StudentStatus.fromDb(status, isArchived)
+        }
+        return StudentRecord(
             id = id,
             admissionNumber = admissionNumber,
             fullName = fullName,
@@ -584,6 +750,9 @@ class Phase2ManagementRepository(
             address = address,
             emergencyContact = emergencyContact,
             previousSchool = previousSchool.orEmpty(),
-            isArchived = isArchived,
+            isArchived = isArchived || resolvedStatus != StudentStatus.ACTIVE,
+            status = resolvedStatus,
+            transferCertificate = transferCertificate,
         )
+    }
 }

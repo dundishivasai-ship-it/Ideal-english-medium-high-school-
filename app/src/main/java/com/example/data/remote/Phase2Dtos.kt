@@ -85,6 +85,7 @@ data class StudentFullDto(
     @Json(name = "emergency_contact") val emergencyContact: String,
     @Json(name = "previous_school") val previousSchool: String? = null,
     @Json(name = "is_archived") val isArchived: Boolean = false,
+    @Json(name = "status") val status: String? = null,
     @Json(name = "classes") val classInfo: ClassNameDto? = null,
     @Json(name = "sections") val sectionInfo: SectionNameDto? = null,
     @Json(name = "academic_years") val academicYearInfo: ClassNameDto? = null,
@@ -109,6 +110,42 @@ data class StudentUpsertDto(
 @JsonClass(generateAdapter = true)
 data class StudentArchivePatchDto(
     @Json(name = "is_archived") val isArchived: Boolean,
+    @Json(name = "status") val status: String = if (isArchived) "archived" else "active",
+)
+
+@JsonClass(generateAdapter = true)
+data class StudentTransferPatchDto(
+    @Json(name = "is_archived") val isArchived: Boolean = true,
+    @Json(name = "status") val status: String = "transferred",
+)
+
+@JsonClass(generateAdapter = true)
+data class TransferCertificateDto(
+    @Json(name = "id") val id: String,
+    @Json(name = "student_id") val studentId: String,
+    @Json(name = "tc_number") val tcNumber: String,
+    @Json(name = "issue_date") val issueDate: String,
+    @Json(name = "leaving_date") val leavingDate: String,
+    @Json(name = "reason_for_leaving") val reasonForLeaving: String,
+    @Json(name = "conduct") val conduct: String? = null,
+    @Json(name = "remarks") val remarks: String? = null,
+    @Json(name = "fee_cleared") val feeCleared: Boolean = true,
+    @Json(name = "principal_name_snapshot") val principalNameSnapshot: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TransferCertificateCreateDto(
+    @Json(name = "student_id") val studentId: String,
+    @Json(name = "tc_number") val tcNumber: String,
+    @Json(name = "issue_date") val issueDate: String,
+    @Json(name = "leaving_date") val leavingDate: String,
+    @Json(name = "reason_for_leaving") val reasonForLeaving: String,
+    @Json(name = "conduct") val conduct: String,
+    @Json(name = "remarks") val remarks: String? = null,
+    @Json(name = "fee_cleared") val feeCleared: Boolean,
+    @Json(name = "principal_name_snapshot") val principalNameSnapshot: String,
+    @Json(name = "issued_by") val issuedBy: String,
 )
 
 @JsonClass(generateAdapter = true)

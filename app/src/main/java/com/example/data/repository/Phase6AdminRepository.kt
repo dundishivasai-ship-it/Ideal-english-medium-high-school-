@@ -3,6 +3,8 @@ package com.example.data.repository
 import com.example.core.config.SupabaseConfig
 import com.example.data.remote.AnnouncementInsertDto
 import com.example.data.remote.GradeBandDto
+import com.example.data.remote.PrincipalNamePatchDto
+import com.example.data.remote.ProfileActivePatchDto
 import com.example.data.remote.SchoolSettingsUpdateDto
 import com.example.data.remote.SupabaseApiService
 import com.example.data.remote.SupabaseClientFactory
@@ -15,6 +17,7 @@ import com.example.domain.model.ActivityLogSummary
 import com.example.domain.model.AdminReportsState
 import com.example.domain.model.AnnouncementSummary
 import com.example.domain.model.GradeBand
+import com.example.domain.model.NewUserAccountDraft
 import com.example.domain.model.SchoolSettingsConfig
 import com.example.domain.model.TimetableSlotItem
 import com.example.domain.model.UserPermissionRecord
@@ -52,6 +55,7 @@ class Phase6AdminRepository(
                 SchoolSettingsConfig(
                     id = it.id,
                     schoolName = it.schoolName,
+                    principalName = it.principalName?.takeIf { n -> n.isNotBlank() } ?: "Dr. Ananya Rao",
                     medium = it.medium,
                     currencyCode = it.currencyCode,
                     currencySymbol = it.currencySymbol,
@@ -88,6 +92,7 @@ class Phase6AdminRepository(
                     userId = it.userId,
                     fullName = it.profile?.fullName ?: "User ${it.userId.take(6)}",
                     email = it.profile?.email.orEmpty(),
+                    mobileNumber = it.profile?.phone.orEmpty(),
                     role = role,
                     isActive = it.profile?.isActive ?: true,
                 )
@@ -120,6 +125,7 @@ class Phase6AdminRepository(
 
     suspend fun saveSchoolSettings(session: UserSession, config: SchoolSettingsConfig): Result<Unit> {
         if (config.schoolName.isBlank()) return Result.failure(IllegalArgumentException("School name is required."))
+        if (config.principalName.isBlank()) return Result.failure(IllegalArgumentException("Principal name is required."))
         val liveApi = api
         if (!isLive(session) || liveApi == null) {
             Phase5And6SandboxStore.updateSchoolSettings(config)
@@ -132,6 +138,7 @@ class Phase6AdminRepository(
                 "eq.${config.id}",
                 SchoolSettingsUpdateDto(
                     schoolName = config.schoolName.trim(),
+                    principalName = config.principalName.trim(),
                     address = config.address.trim().ifBlank { null },
                     phone = config.phone.trim().ifBlank { null },
                     email = config.email.trim().ifBlank { null },
@@ -139,6 +146,33 @@ class Phase6AdminRepository(
                 ),
             )
             if (!resp.isSuccessful) error("Failed to update school settings.")
+            Phase5And6SandboxStore.updatePrincipalName(config.principalName.trim())
+        }
+    }
+
+    suspend fun updatePrincipalName(
+        session: UserSession,
+        settingsId: String?,
+        newPrincipalName: String,
+    ): Result<String> {
+        val clean = newPrincipalName.trim()
+        if (clean.length < 2) {
+            return Result.failure(IllegalArgumentException("Enter a valid Principal name (at least 2 characters)."))
+        }
+        val liveApi = api
+        if (!isLive(session) || liveApi == null || settingsId.isNullOrBlank()) {
+            return Phase5And6SandboxStore.updatePrincipalName(clean).map { it.principalName }
+        }
+        val bearer = "Bearer ${session.accessToken}"
+        return runCatching {
+            val resp = liveApi.updatePrincipalName(
+                bearer,
+                "eq.$settingsId",
+                PrincipalNamePatchDto(principalName = clean),
+            )
+            if (!resp.isSuccessful) error("Failed to update Principal name in Supabase.")
+            Phase5And6SandboxStore.updatePrincipalName(clean)
+            clean
         }
     }
 
@@ -177,6 +211,39 @@ class Phase6AdminRepository(
             val resp = liveApi.updateUserRole(bearer, "eq.$roleId", UserRoleUpdateDto(newRole.dbValue))
             if (!resp.isSuccessful) error("Unable to update user role.")
         }
+    }
+
+    suspend fun setAccountActive(
+        session: UserSession,
+        roleId: String,
+        userId: String,
+        active: Boolean,
+    ): Result<Unit> {
+        val liveApi = api
+        if (!isLive(session) || liveApi == null) {
+            Phase5And6SandboxStore.setAccountActive(roleId, active)
+            return Result.success(Unit)
+        }
+        val bearer = "Bearer ${session.accessToken}"
+        return runCatching {
+            val resp = liveApi.updateProfileActive(bearer, "eq.$userId", ProfileActivePatchDto(active))
+            if (!resp.isSuccessful) error("Unable to update user authorization status.")
+        }
+    }
+
+    suspend fun createAuthorizedAccount(
+        session: UserSession,
+        draft: NewUserAccountDraft,
+    ): Result<UserPermissionRecord> {
+        val liveApi = api
+        if (!isLive(session) || liveApi == null) {
+            return Phase5And6SandboxStore.createAuthorizedAccount(draft)
+        }
+        return Result.failure(
+            IllegalStateException(
+                "Live Supabase user creation requires an authorized Admin Edge Function (service_role key stays server-side)."
+            )
+        )
     }
 
     suspend fun addTimetableSlot(

@@ -113,6 +113,7 @@ data class FeeManagementState(
 data class SchoolSettingsConfig(
     val id: String,
     val schoolName: String,
+    val principalName: String = "Dr. Ananya Rao",
     val medium: String,
     val currencyCode: String,
     val currencySymbol: String,
@@ -127,8 +128,17 @@ data class UserPermissionRecord(
     val userId: String,
     val fullName: String,
     val email: String,
+    val mobileNumber: String = "",
     val role: UserRole,
     val isActive: Boolean,
+)
+
+data class NewUserAccountDraft(
+    val fullName: String,
+    val mobileNumber: String,
+    val email: String,
+    val role: UserRole,
+    val initialPassword: String,
 )
 
 data class SecurityCheckItem(

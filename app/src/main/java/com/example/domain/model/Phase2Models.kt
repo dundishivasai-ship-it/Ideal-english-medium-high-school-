@@ -73,6 +73,63 @@ data class StudentAcademicHistoryItem(
     val remarks: String,
 )
 
+enum class StudentStatus(val dbValue: String, val label: String) {
+    ACTIVE("active", "Active"),
+    TRANSFERRED("transferred", "Transferred"),
+    ARCHIVED("archived", "Archived");
+
+    companion object {
+        fun fromDb(value: String?, isArchived: Boolean = false): StudentStatus =
+            entries.firstOrNull { it.dbValue.equals(value?.trim(), ignoreCase = true) }
+                ?: if (isArchived) ARCHIVED else ACTIVE
+    }
+}
+
+data class TransferCertificateRecord(
+    val id: String,
+    val studentId: String,
+    val admissionNumber: String,
+    val studentName: String,
+    val dateOfBirth: String,
+    val genderLabel: String,
+    val parentName: String,
+    val className: String,
+    val sectionName: String,
+    val academicYearName: String,
+    val admissionDate: String,
+    val tcNumber: String,
+    val issueDate: String,
+    val leavingDate: String,
+    val reasonForLeaving: String,
+    val conduct: String = "Good",
+    val remarks: String = "",
+    val feeCleared: Boolean = true,
+    val principalNameSnapshot: String = "",
+    val createdAtLabel: String = "",
+)
+
+data class TransferCertificateDraft(
+    val studentId: String = "",
+    val tcNumber: String = "",
+    val issueDate: String = "",
+    val leavingDate: String = "",
+    val reasonForLeaving: String = "",
+    val conduct: String = "Good",
+    val remarks: String = "",
+)
+
+data class StudentHistoricalSnapshot(
+    val studentId: String,
+    val academicHistory: List<StudentAcademicHistoryItem> = emptyList(),
+    val totalAttendanceDays: Int = 0,
+    val presentOrLateDays: Int = 0,
+    val attendancePercentage: Double = 0.0,
+    val examSummaries: List<String> = emptyList(),
+    val feeAccount: StudentFeeAccountItem? = null,
+    val payments: List<FeePaymentRecord> = emptyList(),
+    val transferCertificate: TransferCertificateRecord? = null,
+)
+
 data class StudentRecord(
     val id: String,
     val admissionNumber: String,
@@ -93,7 +150,12 @@ data class StudentRecord(
     val emergencyContact: String,
     val previousSchool: String,
     val isArchived: Boolean,
-)
+    val status: StudentStatus = if (isArchived) StudentStatus.ARCHIVED else StudentStatus.ACTIVE,
+    val transferCertificate: TransferCertificateRecord? = null,
+) {
+    val isActiveEnrollment: Boolean
+        get() = !isArchived && status == StudentStatus.ACTIVE
+}
 
 data class StudentDraft(
     val id: String? = null,
@@ -192,7 +254,9 @@ data class ManagementDirectoryState(
     val students: List<StudentRecord> = emptyList(),
     val teachers: List<TeacherRecord> = emptyList(),
     val parents: List<ParentRecord> = emptyList(),
+    val transferCertificates: List<TransferCertificateRecord> = emptyList(),
     val selectedStudentHistory: List<StudentAcademicHistoryItem> = emptyList(),
+    val selectedStudentSnapshot: StudentHistoricalSnapshot? = null,
     val feedbackMessage: String? = null,
     val errorMessage: String? = null,
 )

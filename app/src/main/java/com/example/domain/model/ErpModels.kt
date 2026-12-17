@@ -18,6 +18,9 @@ data class UserSession(
     val role: UserRole,
     val accessToken: String,
     val isSandbox: Boolean,
+    val mobileNumber: String = "",
+    val sessionIssuedAtMs: Long = 0L,
+    val sessionExpiresAtMs: Long = 0L,
 )
 
 data class AnnouncementSummary(
@@ -37,8 +40,10 @@ data class ActivityLogSummary(
 
 data class ManagementDashboardData(
     val schoolName: String,
+    val principalName: String = "Dr. Ananya Rao",
     val academicYearLabel: String,
     val totalStudents: Int,
+    val transferredStudentsCount: Int = 0,
     val totalTeachers: Int,
     val totalClasses: Int,
     val todayAttendancePercent: String,
@@ -80,6 +85,7 @@ data class LinkedChildSummary(
 
 data class ParentDashboardData(
     val linkedChildren: List<LinkedChildSummary>,
+    val transferredChildrenCount: Int = 0,
     val unreadNotificationsCount: Int,
     val announcements: List<AnnouncementSummary>,
 )

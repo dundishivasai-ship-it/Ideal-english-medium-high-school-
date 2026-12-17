@@ -251,7 +251,13 @@ object Phase2SandboxStore {
         "lnk-3" to "par-2",
     )
 
+    private val transferCertificates = mutableListOf<com.example.domain.model.TransferCertificateRecord>()
+
     fun snapshot(): ManagementDirectoryState {
+        val tcByStudent = transferCertificates.associateBy { it.studentId }
+        val enrichedStudents = students.map { stu ->
+            stu.copy(transferCertificate = tcByStudent[stu.id])
+        }
         val enrichedTeachers = teachers.map { t ->
             t.copy(assignments = teacherAssignments.filter { it.teacherId == t.id })
         }
@@ -264,9 +270,10 @@ object Phase2SandboxStore {
             classes = classes.sortedBy { it.displayOrder },
             sections = sections.toList(),
             subjects = subjects.toList(),
-            students = students.toList(),
+            students = enrichedStudents,
             teachers = enrichedTeachers,
             parents = enrichedParents,
+            transferCertificates = transferCertificates.toList(),
         )
     }
 
@@ -375,8 +382,149 @@ object Phase2SandboxStore {
     fun setStudentArchived(studentId: String, archived: Boolean) {
         val idx = students.indexOfFirst { it.id == studentId }
         if (idx >= 0) {
-            students[idx] = students[idx].copy(isArchived = archived)
+            val current = students[idx]
+            val nextStatus = when {
+                archived && current.status == com.example.domain.model.StudentStatus.TRANSFERRED ->
+                    com.example.domain.model.StudentStatus.TRANSFERRED
+                archived -> com.example.domain.model.StudentStatus.ARCHIVED
+                else -> com.example.domain.model.StudentStatus.ACTIVE
+            }
+            students[idx] = current.copy(isArchived = archived, status = nextStatus)
+            Phase5And6SandboxStore.recordExternalAudit(
+                action = "${if (archived) "Archived" else "Restored"} student ${current.fullName} (${current.admissionNumber})",
+                entityType = "students",
+            )
         }
+    }
+
+    fun generateNextTcNumber(): String {
+        val year = java.text.SimpleDateFormat("yyyy", java.util.Locale.US).format(java.util.Date())
+        val prefix = "TC-IEMHS-$year-"
+        val maxSeq = transferCertificates.mapNotNull { tc ->
+            if (tc.tcNumber.startsWith(prefix)) tc.tcNumber.removePrefix(prefix).toIntOrNull() else null
+        }.maxOrNull() ?: 0
+        return prefix + String.format(java.util.Locale.US, "%04d", maxSeq + 1)
+    }
+
+    fun issueTransferCertificate(
+        draft: com.example.domain.model.TransferCertificateDraft,
+        principalName: String,
+    ): Result<com.example.domain.model.TransferCertificateRecord> {
+        val idx = students.indexOfFirst { it.id == draft.studentId }
+        if (idx < 0) return Result.failure(IllegalArgumentException("Student record not found."))
+        val student = students[idx]
+        if (student.status == com.example.domain.model.StudentStatus.TRANSFERRED) {
+            return Result.failure(IllegalStateException("Transfer Certificate has already been issued for ${student.fullName}."))
+        }
+        val cleanTcNo = draft.tcNumber.trim()
+        if (cleanTcNo.isBlank() || draft.issueDate.isBlank() || draft.leavingDate.isBlank() || draft.reasonForLeaving.isBlank()) {
+            return Result.failure(IllegalArgumentException("TC Number, issue date, leaving date, and reason for leaving are required."))
+        }
+        if (transferCertificates.any { it.tcNumber.equals(cleanTcNo, ignoreCase = true) }) {
+            return Result.failure(IllegalArgumentException("TC Number $cleanTcNo is already assigned to another student."))
+        }
+
+        val feeSnap = Phase5And6SandboxStore.feeSnapshotForStudents(setOf(student.id))
+        val feeCleared = feeSnap.accounts.all { it.pendingInr <= 0.01 }
+        val nowLabel = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+
+        val tcRecord = com.example.domain.model.TransferCertificateRecord(
+            id = "tc-${UUID.randomUUID().toString().take(8)}",
+            studentId = student.id,
+            admissionNumber = student.admissionNumber,
+            studentName = student.fullName,
+            dateOfBirth = student.dateOfBirth,
+            genderLabel = student.gender.label,
+            parentName = student.parentName,
+            className = student.className,
+            sectionName = student.sectionName,
+            academicYearName = student.academicYearName,
+            admissionDate = student.admissionDate,
+            tcNumber = cleanTcNo,
+            issueDate = draft.issueDate.trim(),
+            leavingDate = draft.leavingDate.trim(),
+            reasonForLeaving = draft.reasonForLeaving.trim(),
+            conduct = draft.conduct.trim().ifBlank { "Good" },
+            remarks = draft.remarks.trim(),
+            feeCleared = feeCleared,
+            principalNameSnapshot = principalName.trim().ifBlank { Phase5And6SandboxStore.getSchoolSettings().principalName },
+            createdAtLabel = nowLabel,
+        )
+
+        transferCertificates.add(0, tcRecord)
+        // Soft-archive & mark Transferred; NEVER hard-delete student or historical records
+        students[idx] = student.copy(
+            isArchived = true,
+            status = com.example.domain.model.StudentStatus.TRANSFERRED,
+            transferCertificate = tcRecord,
+        )
+
+        academicHistory.add(
+            0,
+            StudentAcademicHistoryItem(
+                id = "hist-${UUID.randomUUID().toString().take(8)}",
+                studentId = student.id,
+                academicYearId = student.academicYearId,
+                academicYearName = student.academicYearName,
+                className = student.className,
+                sectionName = student.sectionName,
+                status = "transferred",
+                remarks = "TC $cleanTcNo issued on ${tcRecord.issueDate} (Leaving: ${tcRecord.leavingDate}) — ${tcRecord.reasonForLeaving}",
+            ),
+        )
+
+        Phase5And6SandboxStore.recordExternalAudit(
+            action = "Issued TC $cleanTcNo for ${student.fullName} (${student.admissionNumber}) — status set to Transferred",
+            entityType = "transfer_certificates",
+        )
+        return Result.success(tcRecord)
+    }
+
+    fun getStudentHistoricalSnapshot(studentId: String): com.example.domain.model.StudentHistoricalSnapshot {
+        val history = getStudentHistory(studentId)
+        val attRecords = Phase3SandboxStore.getStudentAttendanceHistory(studentId)
+        val presentOrLate = attRecords.count {
+            it.status == com.example.domain.model.AttendanceStatus.PRESENT ||
+                it.status == com.example.domain.model.AttendanceStatus.LATE
+        }
+        val attPct = if (attRecords.isEmpty()) 0.0 else (presentOrLate * 100.0) / attRecords.size
+
+        val feeSnap = Phase5And6SandboxStore.feeSnapshotForStudents(setOf(studentId))
+        val feeAcct = feeSnap.accounts.firstOrNull { it.studentId == studentId }
+        val payments = feeSnap.payments.filter { it.studentId == studentId }
+        val tc = transferCertificates.firstOrNull { it.studentId == studentId }
+        val stu = students.firstOrNull { it.id == studentId }
+        val examSummaries = if (stu != null) {
+            val profile = com.example.domain.model.ParentChildProfile(
+                studentId = stu.id,
+                admissionNumber = stu.admissionNumber,
+                fullName = stu.fullName,
+                dateOfBirth = stu.dateOfBirth,
+                gender = stu.gender,
+                classId = stu.classId,
+                className = stu.className,
+                sectionId = stu.sectionId,
+                sectionName = stu.sectionName,
+                academicYearName = stu.academicYearName,
+                address = stu.address,
+                emergencyContact = stu.emergencyContact,
+            )
+            Phase4SandboxStore.getExamResultsForChild(profile).map { exam ->
+                "${exam.examinationName}: ${"%.1f".format(java.util.Locale.US, exam.totalObtained)}/${exam.totalMax.toInt()} (${"%.1f%%".format(java.util.Locale.US, exam.overallPercentage)})"
+            }
+        } else emptyList()
+
+        return com.example.domain.model.StudentHistoricalSnapshot(
+            studentId = studentId,
+            academicHistory = history,
+            totalAttendanceDays = attRecords.size,
+            presentOrLateDays = presentOrLate,
+            attendancePercentage = attPct,
+            examSummaries = examSummaries,
+            feeAccount = feeAcct,
+            payments = payments,
+            transferCertificate = tc,
+        )
     }
 
     fun promoteStudents(
@@ -393,6 +541,7 @@ object Phase2SandboxStore {
             val idx = students.indexOfFirst { it.id == sid }
             if (idx >= 0) {
                 val prev = students[idx]
+                if (!prev.isActiveEnrollment) return@forEach
                 val prevHistIdx = academicHistory.indexOfFirst {
                     it.studentId == sid && it.academicYearId == prev.academicYearId
                 }

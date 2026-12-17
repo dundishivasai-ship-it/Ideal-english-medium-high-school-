@@ -307,5 +307,168 @@ class ExampleUnitTest {
         assertTrue(csv.contains("Adm No,Student,Class"))
         assertTrue(csv.contains("Pending Fee Accounts"))
     }
+
+    @Test
+    fun `phone normalizer defaults to +91 and validates 10-digit mobile numbers`() {
+        assertEquals("+919000000010", com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile("9000000010"))
+        assertEquals("+919000000010", com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile("+91 90000 00010"))
+        assertEquals("+919000000010", com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile("09000000010"))
+        assertEquals("+91 90000 00010", com.example.core.security.PhoneNumberNormalizer.formatDisplay("+919000000010"))
+        assertNull(com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile("12345"))
+    }
+
+    @Test
+    fun `password security uses salted PBKDF2-SHA256 hashing and strength enforcement`() {
+        val hash1 = com.example.core.security.PasswordSecurityUtil.hashPassword("SecurePass123!")
+        val hash2 = com.example.core.security.PasswordSecurityUtil.hashPassword("SecurePass123!")
+        assertTrue(hash1.startsWith("pbkdf2_sha256\$"))
+        assertFalse(hash1 == hash2)
+        assertTrue(com.example.core.security.PasswordSecurityUtil.verifyPassword("SecurePass123!", hash1))
+        assertFalse(com.example.core.security.PasswordSecurityUtil.verifyPassword("WrongPass123!", hash1))
+        assertNotNull(com.example.core.security.PasswordSecurityUtil.validatePasswordStrength("weak"))
+        assertNull(com.example.core.security.PasswordSecurityUtil.validatePasswordStrength("StrongPass9"))
+    }
+
+    @Test
+    fun `login rate limiter locks after 5 failed attempts and resets on success`() {
+        val limiter = com.example.core.security.LoginRateLimiter(maxFailedAttempts = 5, windowMs = 60_000L, lockoutMs = 300_000L)
+        val key = "+919999988888"
+        repeat(4) {
+            val res = limiter.recordFailure(key)
+            assertTrue(res.allowed)
+        }
+        val locked = limiter.recordFailure(key)
+        assertFalse(locked.allowed)
+        assertTrue(locked.retryAfterSeconds > 0)
+        assertFalse(limiter.checkAllowed(key).allowed)
+
+        limiter.recordSuccess(key)
+        assertTrue(limiter.checkAllowed(key).allowed)
+    }
+
+    @Test
+    fun `management creates authorized mobile account and supports change and forgot password`() {
+        val createdRes = SampleSandboxData.createAuthorizedAccount(
+            com.example.domain.model.NewUserAccountDraft(
+                fullName = "Mr. Test Staff",
+                mobileNumber = "9876543210",
+                email = "test.staff@idealschool.example",
+                role = UserRole.TEACHER,
+                initialPassword = "InitialPass1",
+            )
+        )
+        assertTrue(createdRes.isSuccess)
+        val perm = createdRes.getOrThrow()
+        assertEquals("+919876543210", perm.mobileNumber)
+
+        val login1 = SampleSandboxData.authenticateByMobile("9876543210", "InitialPass1")
+        assertTrue(login1.isSuccess)
+        assertEquals(UserRole.TEACHER, login1.getOrThrow().role)
+
+        val changeRes = SampleSandboxData.changePassword(login1.getOrThrow().userId, "InitialPass1", "UpdatedPass2")
+        assertTrue(changeRes.isSuccess)
+        assertTrue(SampleSandboxData.authenticateByMobile("+919876543210", "InitialPass1").isFailure)
+        assertTrue(SampleSandboxData.authenticateByMobile("+919876543210", "UpdatedPass2").isSuccess)
+
+        val codeRes = SampleSandboxData.initiatePasswordRecovery("9876543210")
+        assertTrue(codeRes.isSuccess)
+        val recoveryCode = codeRes.getOrThrow()
+        val resetRes = SampleSandboxData.completePasswordRecovery("9876543210", recoveryCode, "RecoveredPass3")
+        assertTrue(resetRes.isSuccess)
+        assertTrue(SampleSandboxData.authenticateByMobile("9876543210", "RecoveredPass3").isSuccess)
+    }
+
+    @Test
+    fun `issuing transfer certificate soft-archives student, removes from active lists, restricts parent access, and preserves history`() {
+        val snap = Phase2SandboxStore.snapshot()
+        val stu = Phase2SandboxStore.saveStudent(
+            StudentDraft(
+                admissionNumber = "IEMHS-TC-8801",
+                fullName = "Vikram Transfer Test",
+                dateOfBirth = "2014-04-12",
+                gender = GenderOption.MALE,
+                classId = "cls-8",
+                sectionId = "sec-cls-8-a",
+                academicYearId = snap.academicYears.first { it.isActive }.id,
+                admissionDate = "2026-06-01",
+                parentName = "Mrs. Meera Kulkarni (Sample)",
+                parentMobile = "+91 90000 00001",
+                address = "99 Sample Lane",
+                emergencyContact = "+91 90000 00099",
+            )
+        )
+        // Confirm student appears in active teacher roster & parent linked children before TC
+        val (_, teacherAssignments) = Phase3SandboxStore.getTeacherAssignments("+919000010001")
+        assertTrue(Phase3SandboxStore.getScopedStudents(teacherAssignments).any { it.id == stu.id })
+        assertTrue(Phase4SandboxStore.getLinkedChildren("+919000000001").any { it.studentId == stu.id })
+
+        // Issue Transfer Certificate
+        val tcNo = Phase2SandboxStore.generateNextTcNumber()
+        val tcRes = Phase2SandboxStore.issueTransferCertificate(
+            draft = com.example.domain.model.TransferCertificateDraft(
+                studentId = stu.id,
+                tcNumber = tcNo,
+                issueDate = "2026-09-15",
+                leavingDate = "2026-09-14",
+                reasonForLeaving = "Parent Transfer / Relocation",
+                conduct = "Excellent",
+                remarks = "Cleared all library books",
+            ),
+            principalName = "Dr. Suresh Deshmukh",
+        )
+        assertTrue(tcRes.isSuccess)
+        val tc = tcRes.getOrThrow()
+        assertEquals(tcNo, tc.tcNumber)
+        assertEquals("Dr. Suresh Deshmukh", tc.principalNameSnapshot)
+
+        // Student is still in directory as TRANSFERRED (never hard deleted)
+        val archivedStu = Phase2SandboxStore.snapshot().students.firstOrNull { it.id == stu.id }
+        assertNotNull(archivedStu)
+        assertEquals(com.example.domain.model.StudentStatus.TRANSFERRED, archivedStu?.status)
+        assertFalse(archivedStu!!.isActiveEnrollment)
+
+        // Automatically removed from active teacher lists and attendance roster
+        assertFalse(Phase3SandboxStore.getScopedStudents(teacherAssignments).any { it.id == stu.id })
+        assertFalse(Phase3SandboxStore.loadAttendanceRoster("sec-cls-8-a", "2026-09-16").any { it.studentId == stu.id })
+
+        // Restricted from active Parent Portal children, with clear notice emitted
+        assertFalse(Phase4SandboxStore.getLinkedChildren("+919000000001").any { it.studentId == stu.id })
+        assertTrue(Phase4SandboxStore.getTransferredLinkedChildrenNotices("+919000000001").any { it.contains("IEMHS-TC-8801") })
+
+        // Historical records remain preserved
+        val historySnap = Phase2SandboxStore.getStudentHistoricalSnapshot(stu.id)
+        assertNotNull(historySnap.transferCertificate)
+        assertTrue(historySnap.academicHistory.any { it.status == "transferred" })
+
+        // Duplicate TC issuance is prevented
+        val duplicateTc = Phase2SandboxStore.issueTransferCertificate(
+            draft = com.example.domain.model.TransferCertificateDraft(
+                studentId = stu.id,
+                tcNumber = "TC-DUP-9999",
+                issueDate = "2026-09-16",
+                leavingDate = "2026-09-14",
+                reasonForLeaving = "Duplicate",
+            ),
+            principalName = "Dr. Suresh Deshmukh",
+        )
+        assertTrue(duplicateTc.isFailure)
+    }
+
+    @Test
+    fun `updating principal name immediately propagates to settings, dashboard, and principal account`() {
+        val original = com.example.data.sandbox.Phase5And6SandboxStore.getSchoolSettings().principalName
+        try {
+            val res = com.example.data.sandbox.Phase5And6SandboxStore.updatePrincipalName("Dr. Kavita Sharma")
+            assertTrue(res.isSuccess)
+            assertEquals("Dr. Kavita Sharma", com.example.data.sandbox.Phase5And6SandboxStore.getSchoolSettings().principalName)
+            assertEquals("Dr. Kavita Sharma", SampleSandboxData.managementDashboard().principalName)
+            val login = SampleSandboxData.authenticateByMobile("+919000000010", "SampleUser123!")
+            assertTrue(login.isSuccess)
+            assertEquals("Dr. Kavita Sharma", login.getOrThrow().fullName)
+        } finally {
+            com.example.data.sandbox.Phase5And6SandboxStore.updatePrincipalName(original)
+        }
+    }
 }
+
 

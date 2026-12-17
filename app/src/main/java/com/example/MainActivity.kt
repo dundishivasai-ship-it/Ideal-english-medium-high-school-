@@ -10,6 +10,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -17,7 +20,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.core.security.PhoneNumberNormalizer
 import com.example.domain.model.UserRole
+import com.example.ui.components.ChangePasswordDialog
+import com.example.ui.components.ForgotPasswordDialog
 import com.example.ui.screens.DashboardShell
 import com.example.ui.screens.LoginScreen
 import com.example.ui.theme.IdealSchoolErpTheme
@@ -55,7 +61,10 @@ fun IdealSchoolErpApp(
     val isInitialized by viewModel.isSessionInitialized.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
     val loginState by viewModel.loginState.collectAsStateWithLifecycle()
+    val forgotState by viewModel.forgotPasswordState.collectAsStateWithLifecycle()
+    val changePasswordState by viewModel.changePasswordState.collectAsStateWithLifecycle()
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
+    var globalFeedback by remember { mutableStateOf<String?>(null) }
 
     if (!isInitialized) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -77,6 +86,29 @@ fun IdealSchoolErpApp(
         }
     }
 
+    ForgotPasswordDialog(
+        state = forgotState,
+        onMobileChanged = viewModel::onForgotMobileChanged,
+        onCodeChanged = viewModel::onForgotCodeChanged,
+        onNewPasswordChanged = viewModel::onForgotNewPasswordChanged,
+        onConfirmPasswordChanged = viewModel::onForgotConfirmPasswordChanged,
+        onRequestCode = viewModel::submitForgotPasswordStep1,
+        onCompleteReset = viewModel::submitForgotPasswordStep2,
+        onDismiss = viewModel::dismissForgotPassword,
+    )
+
+    ChangePasswordDialog(
+        state = changePasswordState,
+        mobileNumberDisplay = session?.mobileNumber?.let { PhoneNumberNormalizer.formatDisplay(it) }.orEmpty(),
+        onCurrentPasswordChanged = viewModel::onChangeCurrentPassword,
+        onNewPasswordChanged = viewModel::onChangeNewPassword,
+        onConfirmPasswordChanged = viewModel::onChangeConfirmPassword,
+        onSubmit = {
+            viewModel.submitChangePassword { msg -> globalFeedback = msg }
+        },
+        onDismiss = viewModel::dismissChangePassword,
+    )
+
     NavHost(
         navController = navController,
         startDestination = targetRoute,
@@ -84,9 +116,10 @@ fun IdealSchoolErpApp(
         composable(ErpRoutes.ROUTE_LOGIN) {
             LoginScreen(
                 state = loginState,
-                onEmailChanged = viewModel::onEmailChanged,
+                onMobileChanged = viewModel::onMobileChanged,
                 onPasswordChanged = viewModel::onPasswordChanged,
                 onFillCredentials = viewModel::fillCredentials,
+                onForgotPasswordClick = viewModel::openForgotPassword,
                 onSignInClick = viewModel::signIn,
             )
         }
@@ -95,7 +128,11 @@ fun IdealSchoolErpApp(
                 DashboardShell(
                     session = active,
                     dashboardState = dashboardState,
+                    externalMessage = globalFeedback,
+                    onConsumeExternalMessage = { globalFeedback = null },
                     onRefresh = { viewModel.refreshDashboard(active) },
+                    onChangePasswordClick = viewModel::openChangePassword,
+                    onPrincipalNameSynced = viewModel::syncPrincipalDisplayName,
                     onSignOut = viewModel::signOut,
                 )
             }
@@ -105,7 +142,10 @@ fun IdealSchoolErpApp(
                 DashboardShell(
                     session = active,
                     dashboardState = dashboardState,
+                    externalMessage = globalFeedback,
+                    onConsumeExternalMessage = { globalFeedback = null },
                     onRefresh = { viewModel.refreshDashboard(active) },
+                    onChangePasswordClick = viewModel::openChangePassword,
                     onSignOut = viewModel::signOut,
                 )
             }
@@ -115,7 +155,10 @@ fun IdealSchoolErpApp(
                 DashboardShell(
                     session = active,
                     dashboardState = dashboardState,
+                    externalMessage = globalFeedback,
+                    onConsumeExternalMessage = { globalFeedback = null },
                     onRefresh = { viewModel.refreshDashboard(active) },
+                    onChangePasswordClick = viewModel::openChangePassword,
                     onSignOut = viewModel::signOut,
                 )
             }

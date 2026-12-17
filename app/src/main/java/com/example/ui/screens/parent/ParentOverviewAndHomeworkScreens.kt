@@ -101,13 +101,53 @@ fun ParentPortalOverviewScreen(
             }
         }
 
+        if (portalState.transferredStudentNotices.isNotEmpty()) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = AmberContainer),
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Transferred Student Portal Notice",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AmberWarning,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        portalState.transferredStudentNotices.forEach { notice ->
+                            Text(
+                                text = "• $notice",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = "Historical records remain preserved with School Management.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             ParentChildSelectorRow(session, portalState.children, portalState.selectedChildId, viewModel)
         }
 
         if (child == null) {
             item {
-                ParentEmptyCard("No linked student profiles found for your account.")
+                ParentEmptyCard(
+                    if (portalState.transferredStudentNotices.isNotEmpty()) {
+                        "Active parent portal access is restricted because no active enrolled children remain on this account."
+                    } else {
+                        "No linked student profiles found for your account."
+                    }
+                )
             }
             return@LazyColumn
         }

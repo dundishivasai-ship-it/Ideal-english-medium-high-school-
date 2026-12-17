@@ -1,10 +1,17 @@
 package com.example.data.repository
 
 import com.example.core.config.SupabaseConfig
+import com.example.core.security.LoginRateLimiter
+import com.example.core.security.PasswordSecurityUtil
+import com.example.core.security.PhoneNumberNormalizer
 import com.example.data.local.SessionPreferences
 import com.example.data.remote.PasswordSignInRequest
+import com.example.data.remote.PhoneRecoveryOtpRequest
+import com.example.data.remote.PhoneRecoveryVerifyRequest
 import com.example.data.remote.SupabaseApiService
 import com.example.data.remote.SupabaseClientFactory
+import com.example.data.remote.UpdateUserPasswordRequest
+import com.example.data.sandbox.Phase5And6SandboxStore
 import com.example.data.sandbox.SampleSandboxData
 import com.example.domain.model.ActivityLogSummary
 import com.example.domain.model.AnnouncementSummary
@@ -28,35 +35,62 @@ sealed interface AuthResult {
     data class Error(val message: String) : AuthResult
 }
 
+data class PasswordRecoveryInitResult(
+    val message: String,
+    val sandboxPreviewCode: String? = null,
+)
+
 class ErpRepository(
     private val sessionPreferences: SessionPreferences,
     private val apiService: SupabaseApiService? = SupabaseClientFactory.create(),
+    private val rateLimiter: LoginRateLimiter = SampleSandboxData.rateLimiter,
 ) {
     val sessionFlow: Flow<UserSession?> = sessionPreferences.sessionFlow
 
     val isSupabaseConfigured: Boolean
         get() = SupabaseConfig.isConfigured && apiService != null
 
-    suspend fun signIn(email: String, password: String): AuthResult {
-        val cleanEmail = email.trim()
-        if (cleanEmail.isBlank() || password.isBlank()) {
-            return AuthResult.Error("Please enter both email address and password.")
+    suspend fun signIn(mobileInput: String, password: String): AuthResult {
+        if (mobileInput.isBlank() || password.isBlank()) {
+            return AuthResult.Error("Please enter both your registered mobile number and password.")
+        }
+
+        val normalizedMobile = PhoneNumberNormalizer.normalizeIndianMobile(mobileInput)
+            ?: return AuthResult.Error("Enter a valid 10-digit Indian mobile number (+91).")
+
+        val limitStatus = rateLimiter.checkAllowed(normalizedMobile)
+        if (!limitStatus.allowed) {
+            return AuthResult.Error(
+                "Too many failed login attempts. Try again in ${limitStatus.retryAfterSeconds} seconds or use Forgot Password."
+            )
         }
 
         val api = apiService
         if (!isSupabaseConfigured || api == null) {
-            val sandboxSession = SampleSandboxData.authenticate(cleanEmail, password)
-                ?: return AuthResult.Error(
-                    "Supabase credentials are not configured. Use one of the Sample Sandbox accounts below to preview Phase 1."
+            return SampleSandboxData.authenticateByMobile(normalizedMobile, password)
+                .fold(
+                    onSuccess = { session ->
+                        sessionPreferences.saveSession(session)
+                        AuthResult.Success(session)
+                    },
+                    onFailure = { err ->
+                        AuthResult.Error(err.message ?: "Invalid registered mobile number or password.")
+                    },
                 )
-            sessionPreferences.saveSession(sandboxSession)
-            return AuthResult.Success(sandboxSession)
         }
 
         return try {
-            val authResponse = api.signInWithPassword(PasswordSignInRequest(cleanEmail, password))
+            val authResponse = api.signInWithPassword(
+                PasswordSignInRequest(phone = normalizedMobile, password = password)
+            )
             if (!authResponse.isSuccessful || authResponse.body() == null) {
-                return AuthResult.Error("Invalid email or password. Please verify your school credentials.")
+                val postFail = rateLimiter.recordFailure(normalizedMobile)
+                val msg = if (!postFail.allowed) {
+                    "Too many failed attempts. Login locked for ${postFail.retryAfterSeconds}s."
+                } else {
+                    "Invalid registered mobile number or password. (${postFail.remainingAttempts} attempt(s) remaining)"
+                }
+                return AuthResult.Error(msg)
             }
 
             val authBody = authResponse.body()!!
@@ -67,28 +101,141 @@ class ErpRepository(
             val roleDto = rolesResp.body()?.firstOrNull()
             val role = UserRole.fromDb(roleDto?.role)
                 ?: return AuthResult.Error(
-                    "Your account does not have an assigned ERP role yet. Contact school management."
+                    "Your account is not authorized with an ERP role yet. Contact school management."
                 )
 
             val profileResp = api.getProfile(bearerToken = bearer, idFilter = "eq.$userId")
             val profile = profileResp.body()?.firstOrNull()
             if (profile != null && !profile.isActive) {
-                return AuthResult.Error("This account is currently inactive. Contact school management.")
+                return AuthResult.Error("This account is inactive or suspended. Contact school management.")
             }
 
+            rateLimiter.recordSuccess(normalizedMobile)
+            val now = System.currentTimeMillis()
+            val ttlMs = (authBody.expiresIn ?: 3600L).coerceAtLeast(300L) * 1000L
             val session = UserSession(
                 userId = userId,
-                email = authBody.user.email ?: cleanEmail,
-                fullName = profile?.fullName ?: cleanEmail,
+                email = authBody.user.email ?: profile?.email.orEmpty(),
+                fullName = profile?.fullName ?: PhoneNumberNormalizer.formatDisplay(normalizedMobile),
                 role = role,
                 accessToken = authBody.accessToken,
                 isSandbox = false,
+                mobileNumber = normalizedMobile,
+                sessionIssuedAtMs = now,
+                sessionExpiresAtMs = now + ttlMs,
             )
             sessionPreferences.saveSession(session)
             AuthResult.Success(session)
         } catch (e: Exception) {
-            AuthResult.Error("Unable to reach Supabase authentication service: ${e.localizedMessage ?: "Network error"}")
+            AuthResult.Error("Unable to reach authentication service: ${e.localizedMessage ?: "Network error"}")
         }
+    }
+
+    suspend fun changePassword(
+        session: UserSession,
+        currentPassword: String,
+        newPassword: String,
+    ): Result<Unit> {
+        val strengthError = PasswordSecurityUtil.validatePasswordStrength(newPassword)
+        if (strengthError != null) {
+            return Result.failure(IllegalArgumentException(strengthError))
+        }
+        val api = apiService
+        if (session.isSandbox || !isSupabaseConfigured || api == null) {
+            return SampleSandboxData.changePassword(session.userId, currentPassword, newPassword)
+        }
+
+        return runCatching {
+            val verifyMobile = PhoneNumberNormalizer.normalizeIndianMobile(session.mobileNumber)
+            val verifyResp = api.signInWithPassword(
+                PasswordSignInRequest(
+                    phone = verifyMobile,
+                    email = if (verifyMobile == null) session.email else null,
+                    password = currentPassword,
+                )
+            )
+            if (!verifyResp.isSuccessful || verifyResp.body() == null) {
+                error("Current password verification failed.")
+            }
+            val freshToken = verifyResp.body()!!.accessToken
+            val updateResp = api.updateUserPassword(
+                bearerToken = "Bearer $freshToken",
+                request = UpdateUserPasswordRequest(password = newPassword),
+            )
+            if (!updateResp.isSuccessful) {
+                error("Unable to update password right now. Please try again.")
+            }
+        }
+    }
+
+    suspend fun initiatePasswordRecovery(rawMobile: String): Result<PasswordRecoveryInitResult> {
+        val normalized = PhoneNumberNormalizer.normalizeIndianMobile(rawMobile)
+            ?: return Result.failure(IllegalArgumentException("Enter a valid 10-digit registered mobile number (+91)."))
+
+        val api = apiService
+        if (!isSupabaseConfigured || api == null) {
+            return SampleSandboxData.initiatePasswordRecovery(normalized).map { previewCode ->
+                PasswordRecoveryInitResult(
+                    message = "Secure recovery code generated for ${PhoneNumberNormalizer.formatDisplay(normalized)}.",
+                    sandboxPreviewCode = previewCode,
+                )
+            }
+        }
+
+        return runCatching {
+            val resp = api.requestPhoneRecoveryOtp(PhoneRecoveryOtpRequest(phone = normalized, createUser = false))
+            if (!resp.isSuccessful) {
+                error("Unable to initiate recovery for ${PhoneNumberNormalizer.formatDisplay(normalized)}. Ensure your mobile is registered.")
+            }
+            PasswordRecoveryInitResult(
+                message = "A one-time recovery verification code has been sent to ${PhoneNumberNormalizer.formatDisplay(normalized)}.",
+                sandboxPreviewCode = null,
+            )
+        }
+    }
+
+    suspend fun completePasswordRecovery(
+        rawMobile: String,
+        verificationCode: String,
+        newPassword: String,
+    ): Result<Unit> {
+        val normalized = PhoneNumberNormalizer.normalizeIndianMobile(rawMobile)
+            ?: return Result.failure(IllegalArgumentException("Enter a valid 10-digit registered mobile number (+91)."))
+        if (verificationCode.trim().length < 6) {
+            return Result.failure(IllegalArgumentException("Enter the 6-digit verification code."))
+        }
+        val strengthError = PasswordSecurityUtil.validatePasswordStrength(newPassword)
+        if (strengthError != null) {
+            return Result.failure(IllegalArgumentException(strengthError))
+        }
+
+        val api = apiService
+        if (!isSupabaseConfigured || api == null) {
+            return SampleSandboxData.completePasswordRecovery(normalized, verificationCode, newPassword)
+        }
+
+        return runCatching {
+            val verifyResp = api.verifyPhoneRecoveryOtp(
+                PhoneRecoveryVerifyRequest(phone = normalized, token = verificationCode.trim(), type = "sms")
+            )
+            val verifiedBody = verifyResp.body()
+            if (!verifyResp.isSuccessful || verifiedBody == null) {
+                error("Invalid or expired verification code.")
+            }
+            val updateResp = api.updateUserPassword(
+                bearerToken = "Bearer ${verifiedBody.accessToken}",
+                request = UpdateUserPasswordRequest(password = newPassword),
+            )
+            if (!updateResp.isSuccessful) {
+                error("Verification succeeded, but updating password failed.")
+            }
+            runCatching { api.signOut("Bearer ${verifiedBody.accessToken}") }
+            rateLimiter.recordSuccess(normalized)
+        }
+    }
+
+    suspend fun syncLocalSessionDisplayName(newPrincipalName: String) {
+        sessionPreferences.updateSessionFullName(newPrincipalName.trim())
     }
 
     suspend fun signOut(session: UserSession?) {
@@ -104,8 +251,12 @@ class ErpRepository(
         if (session.isSandbox || !isSupabaseConfigured || api == null) {
             return when (session.role) {
                 UserRole.MANAGEMENT -> DashboardUiState.ManagementReady(SampleSandboxData.managementDashboard())
-                UserRole.TEACHER -> DashboardUiState.TeacherReady(SampleSandboxData.teacherDashboard())
-                UserRole.PARENT -> DashboardUiState.ParentReady(SampleSandboxData.parentDashboard())
+                UserRole.TEACHER -> DashboardUiState.TeacherReady(
+                    SampleSandboxData.teacherDashboard(session.email.ifBlank { session.mobileNumber })
+                )
+                UserRole.PARENT -> DashboardUiState.ParentReady(
+                    SampleSandboxData.parentDashboard(session.mobileNumber.ifBlank { session.email })
+                )
             }
         }
 
@@ -139,8 +290,11 @@ class ErpRepository(
         announcements: List<AnnouncementSummary>,
     ): DashboardUiState {
         val schoolResp = api.getSchoolSettings(bearer)
-        val schoolName = schoolResp.body()?.firstOrNull()?.schoolName ?: "Ideal English Medium High School"
-        val currency = schoolResp.body()?.firstOrNull()?.currencySymbol ?: "₹"
+        val settingsRow = schoolResp.body()?.firstOrNull()
+        val schoolName = settingsRow?.schoolName ?: "Ideal English Medium High School"
+        val principalName = settingsRow?.principalName?.takeIf { it.isNotBlank() }
+            ?: Phase5And6SandboxStore.getSchoolSettings().principalName
+        val currency = settingsRow?.currencySymbol ?: "₹"
 
         val yearResp = api.getActiveAcademicYears(bearer)
         val academicYearLabel = yearResp.body()?.firstOrNull()?.name ?: "Not Set (Configure)"
@@ -175,6 +329,7 @@ class ErpRepository(
         return DashboardUiState.ManagementReady(
             ManagementDashboardData(
                 schoolName = schoolName,
+                principalName = principalName,
                 academicYearLabel = academicYearLabel,
                 totalStudents = studentsCount,
                 totalTeachers = teachersCount,

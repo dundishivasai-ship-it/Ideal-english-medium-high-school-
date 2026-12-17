@@ -39,11 +39,14 @@ class Phase4ParentRepository(
         val liveApi = api
         val liveCore = coreApi
         if (!isLive(session) || liveApi == null || liveCore == null) {
-            val children = Phase4SandboxStore.getLinkedChildren(session.email)
+            val identifier = session.mobileNumber.ifBlank { session.email }
+            val children = Phase4SandboxStore.getLinkedChildren(identifier)
+            val transferredNotices = Phase4SandboxStore.getTransferredLinkedChildrenNotices(identifier)
             val activeChild = children.firstOrNull { it.studentId == preferredChildId } ?: children.firstOrNull()
             return Result.success(
                 ParentPortalState(
                     children = children,
+                    transferredStudentNotices = transferredNotices,
                     selectedChildId = activeChild?.studentId.orEmpty(),
                     attendanceSummary = activeChild?.let { Phase4SandboxStore.getAttendanceSummary(it.studentId) }
                         ?: ParentChildAttendanceSummary(0, 0, 0, 0, 0, 0.0, emptyList()),
@@ -52,14 +55,20 @@ class Phase4ParentRepository(
                     timetableSlots = activeChild?.let { Phase4SandboxStore.getTimetableForChild(it) }.orEmpty(),
                     notifications = Phase4SandboxStore.listNotifications(),
                     preferences = Phase4SandboxStore.getPreferences(),
-                    announcements = SampleSandboxData.parentDashboard().announcements,
+                    announcements = SampleSandboxData.parentDashboard(identifier).announcements,
                 )
             )
         }
 
         val bearer = "Bearer ${session.accessToken}"
         return runCatching {
-            val children = liveApi.listLinkedChildrenDetails(bearer).body().orEmpty().mapNotNull { link ->
+            val rawLinks = liveApi.listLinkedChildrenDetails(bearer).body().orEmpty()
+            val transferredNotices = rawLinks.mapNotNull { link ->
+                val s = link.student ?: return@mapNotNull null
+                if (!s.isArchived) return@mapNotNull null
+                "${s.fullName} [${s.admissionNumber}] — Transferred / Archived. Active portal access is restricted."
+            }
+            val children = rawLinks.mapNotNull { link ->
                 val s = link.student ?: return@mapNotNull null
                 if (s.isArchived) return@mapNotNull null
                 ParentChildProfile(
@@ -124,6 +133,7 @@ class Phase4ParentRepository(
 
             ParentPortalState(
                 children = children,
+                transferredStudentNotices = transferredNotices,
                 selectedChildId = activeChild?.studentId.orEmpty(),
                 attendanceSummary = attendance,
                 homeworkList = homework,

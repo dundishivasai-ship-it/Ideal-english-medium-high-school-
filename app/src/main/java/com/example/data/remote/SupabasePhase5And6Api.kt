@@ -106,7 +106,7 @@ interface SupabasePhase5And6Api {
     @GET("rest/v1/school_settings")
     suspend fun getFullSchoolSettings(
         @Header("Authorization") bearerToken: String,
-        @Query("select") select: String = "id,school_name,medium,currency_code,currency_symbol,address,phone,email,grade_scale_config",
+        @Query("select") select: String = "id,school_name,principal_name,medium,currency_code,currency_symbol,address,phone,email,grade_scale_config",
         @Query("limit") limit: Int = 1,
     ): Response<List<SchoolSettingsFullDto>>
 
@@ -115,6 +115,13 @@ interface SupabasePhase5And6Api {
         @Header("Authorization") bearerToken: String,
         @Query("id") idFilter: String,
         @Body body: SchoolSettingsUpdateDto,
+    ): Response<Unit>
+
+    @PATCH("rest/v1/school_settings")
+    suspend fun updatePrincipalName(
+        @Header("Authorization") bearerToken: String,
+        @Query("id") idFilter: String,
+        @Body body: PrincipalNamePatchDto,
     ): Response<Unit>
 
     @POST("rest/v1/announcements")
@@ -127,7 +134,7 @@ interface SupabasePhase5And6Api {
     @GET("rest/v1/user_roles")
     suspend fun listUserRolesWithProfiles(
         @Header("Authorization") bearerToken: String,
-        @Query("select") select: String = "id,user_id,role,profiles(id,full_name,email,is_active)",
+        @Query("select") select: String = "id,user_id,role,profiles(id,full_name,email,phone,is_active)",
     ): Response<List<UserRolePermissionDto>>
 
     @PATCH("rest/v1/user_roles")
@@ -135,6 +142,13 @@ interface SupabasePhase5And6Api {
         @Header("Authorization") bearerToken: String,
         @Query("id") idFilter: String,
         @Body body: UserRoleUpdateDto,
+    ): Response<Unit>
+
+    @PATCH("rest/v1/profiles")
+    suspend fun updateProfileActive(
+        @Header("Authorization") bearerToken: String,
+        @Query("id") idFilter: String,
+        @Body body: ProfileActivePatchDto,
     ): Response<Unit>
 
     @GET("rest/v1/timetables")

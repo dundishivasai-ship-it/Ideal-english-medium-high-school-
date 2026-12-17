@@ -162,6 +162,7 @@ data class VerifyGatewayResponseDto(
 data class SchoolSettingsFullDto(
     @Json(name = "id") val id: String,
     @Json(name = "school_name") val schoolName: String,
+    @Json(name = "principal_name") val principalName: String? = null,
     @Json(name = "medium") val medium: String = "English",
     @Json(name = "currency_code") val currencyCode: String = "INR",
     @Json(name = "currency_symbol") val currencySymbol: String = "₹",
@@ -174,10 +175,16 @@ data class SchoolSettingsFullDto(
 @JsonClass(generateAdapter = true)
 data class SchoolSettingsUpdateDto(
     @Json(name = "school_name") val schoolName: String,
+    @Json(name = "principal_name") val principalName: String,
     @Json(name = "address") val address: String?,
     @Json(name = "phone") val phone: String?,
     @Json(name = "email") val email: String?,
     @Json(name = "grade_scale_config") val gradeScaleConfig: List<GradeBandDto>,
+)
+
+@JsonClass(generateAdapter = true)
+data class PrincipalNamePatchDto(
+    @Json(name = "principal_name") val principalName: String,
 )
 
 @JsonClass(generateAdapter = true)
@@ -199,6 +206,11 @@ data class UserRolePermissionDto(
 @JsonClass(generateAdapter = true)
 data class UserRoleUpdateDto(
     @Json(name = "role") val role: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class ProfileActivePatchDto(
+    @Json(name = "is_active") val isActive: Boolean,
 )
 
 @JsonClass(generateAdapter = true)

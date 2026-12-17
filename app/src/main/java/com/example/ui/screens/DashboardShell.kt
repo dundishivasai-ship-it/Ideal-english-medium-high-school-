@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -29,11 +31,13 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Grading
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Assessment
@@ -47,6 +51,7 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,12 +95,14 @@ import com.example.domain.model.UserSession
 import com.example.ui.components.ConnectionModeChip
 import com.example.ui.components.SchoolCrestBadge
 import com.example.ui.components.SignOutConfirmationDialog
+import com.example.data.sandbox.Phase5And6SandboxStore
 import com.example.ui.screens.management.ManagementAcademicsScreen
 import com.example.ui.screens.management.ManagementFeesScreen
 import com.example.ui.screens.management.ManagementParentsScreen
 import com.example.ui.screens.management.ManagementReportsAndAdminScreen
 import com.example.ui.screens.management.ManagementStudentsScreen
 import com.example.ui.screens.management.ManagementTeachersScreen
+import com.example.ui.screens.management.ManagementTransferCertificateScreen
 import com.example.ui.screens.parent.ParentFeesScreen
 import com.example.ui.screens.parent.ParentHomeworkScreen
 import com.example.ui.screens.parent.ParentNotificationsScreen
@@ -126,7 +133,11 @@ private data class PortalNavTab(
 fun DashboardShell(
     session: UserSession,
     dashboardState: DashboardUiState,
+    externalMessage: String? = null,
+    onConsumeExternalMessage: () -> Unit = {},
     onRefresh: () -> Unit,
+    onChangePasswordClick: () -> Unit = {},
+    onPrincipalNameSynced: (String) -> Unit = {},
     onSignOut: () -> Unit,
     managementViewModel: ManagementDirectoryViewModel = viewModel(),
     teacherViewModel: TeacherPortalViewModel = viewModel(),
@@ -208,6 +219,13 @@ fun DashboardShell(
         }
     }
 
+    LaunchedEffect(externalMessage) {
+        if (externalMessage != null) {
+            snackbarHostState.showSnackbar(externalMessage)
+            onConsumeExternalMessage()
+        }
+    }
+
     BackHandler(enabled = selectedTab != "overview") {
         selectedTab = "overview"
     }
@@ -230,6 +248,7 @@ fun DashboardShell(
                 listOf(
                     PortalNavTab("overview", "Overview", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
                     PortalNavTab("students", "Students", Icons.Filled.Groups, Icons.Outlined.Groups),
+                    PortalNavTab("tc", "Transfer / TC", Icons.Filled.SwapHoriz, Icons.Outlined.SwapHoriz),
                     PortalNavTab("teachers", "Teachers", Icons.Filled.School, Icons.Outlined.School),
                     PortalNavTab("parents", "Parents", Icons.Filled.FamilyRestroom, Icons.Outlined.FamilyRestroom),
                     PortalNavTab("fees", "Fees", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
@@ -332,6 +351,14 @@ fun DashboardShell(
                             Icon(Icons.Filled.Refresh, contentDescription = "Refresh Dashboard")
                         }
                         IconButton(
+                            onClick = onChangePasswordClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("change_password_button"),
+                        ) {
+                            Icon(Icons.Filled.Key, contentDescription = "Change Password")
+                        }
+                        IconButton(
                             onClick = { showSignOutDialog = true },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -400,28 +427,47 @@ fun DashboardShell(
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     when {
                         session.role == UserRole.MANAGEMENT && selectedTab != "overview" -> {
+                            val currentSchoolSettings = adminState.schoolSettings ?: Phase5And6SandboxStore.getSchoolSettings()
                             when (selectedTab) {
                                 "directory" -> Column(modifier = Modifier.fillMaxSize()) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        FilterChip(selected = directorySubTab == 0, onClick = { directorySubTab = 0 }, label = { Text("Students") })
-                                        FilterChip(selected = directorySubTab == 1, onClick = { directorySubTab = 1 }, label = { Text("Teachers") })
-                                        FilterChip(selected = directorySubTab == 2, onClick = { directorySubTab = 2 }, label = { Text("Parents") })
+                                        item { FilterChip(selected = directorySubTab == 0, onClick = { directorySubTab = 0 }, label = { Text("Students") }) }
+                                        item { FilterChip(selected = directorySubTab == 1, onClick = { directorySubTab = 1 }, label = { Text("Teachers") }) }
+                                        item { FilterChip(selected = directorySubTab == 2, onClick = { directorySubTab = 2 }, label = { Text("Parents") }) }
+                                        item {
+                                            FilterChip(
+                                                selected = directorySubTab == 3,
+                                                onClick = { directorySubTab = 3 },
+                                                label = { Text("Transfer / TC") },
+                                                modifier = Modifier.testTag("directory_subtab_tc"),
+                                            )
+                                        }
                                     }
                                     when (directorySubTab) {
-                                        0 -> ManagementStudentsScreen(session, directoryState, managementViewModel, modifier = Modifier.weight(1f))
+                                        0 -> ManagementStudentsScreen(session, directoryState, managementViewModel, currentSchoolSettings, modifier = Modifier.weight(1f))
                                         1 -> ManagementTeachersScreen(session, directoryState, managementViewModel, modifier = Modifier.weight(1f))
-                                        else -> ManagementParentsScreen(session, directoryState, managementViewModel, modifier = Modifier.weight(1f))
+                                        2 -> ManagementParentsScreen(session, directoryState, managementViewModel, modifier = Modifier.weight(1f))
+                                        else -> ManagementTransferCertificateScreen(session, directoryState, currentSchoolSettings, managementViewModel, modifier = Modifier.weight(1f))
                                     }
                                 }
-                                "students" -> ManagementStudentsScreen(session, directoryState, managementViewModel)
+                                "students" -> ManagementStudentsScreen(session, directoryState, managementViewModel, currentSchoolSettings)
+                                "tc" -> ManagementTransferCertificateScreen(session, directoryState, currentSchoolSettings, managementViewModel)
                                 "teachers" -> ManagementTeachersScreen(session, directoryState, managementViewModel)
                                 "parents" -> ManagementParentsScreen(session, directoryState, managementViewModel)
                                 "fees" -> ManagementFeesScreen(session, feeState, directoryState, feeViewModel)
                                 "academics" -> ManagementAcademicsScreen(session, directoryState, managementViewModel, adminState, adminViewModel)
-                                else -> ManagementReportsAndAdminScreen(session, adminState, feeState, directoryState, adminViewModel)
+                                else -> ManagementReportsAndAdminScreen(
+                                    session = session,
+                                    adminState = adminState,
+                                    feeState = feeState,
+                                    directory = directoryState,
+                                    viewModel = adminViewModel,
+                                    onPrincipalNameSynced = onPrincipalNameSynced,
+                                )
                             }
                         }
 
@@ -499,6 +545,19 @@ fun DashboardShell(
                                             data = dashboardState.data,
                                             selectedTab = 0,
                                             isWideScreen = isWideScreen,
+                                            onUpdatePrincipalName = { newName ->
+                                                adminViewModel.updatePrincipalName(session, newName) { synced ->
+                                                    onPrincipalNameSynced(synced)
+                                                }
+                                            },
+                                            onOpenTransferCertificates = {
+                                                if (isWideScreen) {
+                                                    selectedTab = "tc"
+                                                } else {
+                                                    selectedTab = "directory"
+                                                    directorySubTab = 3
+                                                }
+                                            },
                                         )
                                     }
                                 }

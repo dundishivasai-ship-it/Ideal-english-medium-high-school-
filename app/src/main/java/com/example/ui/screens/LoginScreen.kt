@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -28,10 +27,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -74,6 +74,8 @@ import com.example.ui.components.ConnectionModeChip
 import com.example.ui.components.SchoolCrestBadge
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GoldAcademic
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyPrimary
@@ -83,9 +85,10 @@ import com.example.ui.viewmodel.LoginUiState
 @Composable
 fun LoginScreen(
     state: LoginUiState,
-    onEmailChanged: (String) -> Unit,
+    onMobileChanged: (String) -> Unit,
     onPasswordChanged: (String) -> Unit,
     onFillCredentials: (String, String) -> Unit,
+    onForgotPasswordClick: () -> Unit,
     onSignInClick: () -> Unit,
 ) {
     BoxWithConstraints(
@@ -115,9 +118,10 @@ fun LoginScreen(
                 ) {
                     LoginFormColumn(
                         state = state,
-                        onEmailChanged = onEmailChanged,
+                        onMobileChanged = onMobileChanged,
                         onPasswordChanged = onPasswordChanged,
                         onFillCredentials = onFillCredentials,
+                        onForgotPasswordClick = onForgotPasswordClick,
                         onSignInClick = onSignInClick,
                         modifier = Modifier.widthIn(max = 480.dp),
                     )
@@ -133,9 +137,10 @@ fun LoginScreen(
                 MobileCampusHeader(isSupabaseConfigured = state.isSupabaseConfigured)
                 LoginFormColumn(
                     state = state,
-                    onEmailChanged = onEmailChanged,
+                    onMobileChanged = onMobileChanged,
                     onPasswordChanged = onPasswordChanged,
                     onFillCredentials = onFillCredentials,
+                    onForgotPasswordClick = onForgotPasswordClick,
                     onSignInClick = onSignInClick,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -250,7 +255,7 @@ private fun BrandShowcasePane(
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Unified academic administration, faculty attendance & grading, and parent-student portal powered by role-based access control.",
+                    text = "Unified academic administration, faculty attendance & grading, Transfer Certificates, and parent-student portal powered by role-based access control.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = PureWhite.copy(alpha = 0.85f),
                 )
@@ -272,7 +277,7 @@ private fun BrandShowcasePane(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "Row Level Security • Separate Management, Teacher & Parent Portals",
+                        text = "Registered +91 Mobile + Password • PBKDF2 Security • Rate Limited",
                         style = MaterialTheme.typography.bodySmall,
                         color = PureWhite,
                     )
@@ -285,9 +290,10 @@ private fun BrandShowcasePane(
 @Composable
 private fun LoginFormColumn(
     state: LoginUiState,
-    onEmailChanged: (String) -> Unit,
+    onMobileChanged: (String) -> Unit,
     onPasswordChanged: (String) -> Unit,
     onFillCredentials: (String, String) -> Unit,
+    onForgotPasswordClick: () -> Unit,
     onSignInClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -316,18 +322,34 @@ private fun LoginFormColumn(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 OutlinedTextField(
-                    value = state.email,
-                    onValueChange = onEmailChanged,
-                    label = { Text(stringResource(R.string.email_label)) },
-                    leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+                    value = state.mobileDigits,
+                    onValueChange = onMobileChanged,
+                    label = { Text(stringResource(R.string.mobile_number_label)) },
+                    placeholder = { Text("10-digit registered mobile") },
+                    prefix = {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.extraSmall,
+                            modifier = Modifier.padding(end = 8.dp),
+                        ) {
+                            Text(
+                                text = state.countryCode,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    },
+                    leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
+                        keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Next,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("email_input"),
+                        .testTag("mobile_input"),
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -360,13 +382,64 @@ private fun LoginFormColumn(
                         .testTag("password_input"),
                 )
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Direct login (no OTP required)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = onForgotPasswordClick,
+                        modifier = Modifier.testTag("forgot_password_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.forgot_password_label),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = state.infoMessage != null) {
+                    Surface(
+                        color = EmeraldContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = "Success",
+                                tint = EmeraldSuccess,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = state.infoMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldSuccess,
+                            )
+                        }
+                    }
+                }
+
                 AnimatedVisibility(visible = state.errorMessage != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 14.dp),
+                            .padding(top = 8.dp),
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -388,7 +461,7 @@ private fun LoginFormColumn(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
                     onClick = onSignInClick,
@@ -445,7 +518,7 @@ private fun LoginFormColumn(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            SampleSandboxData.accounts.forEach { account ->
+            SampleSandboxData.sampleLoginCards.forEach { account ->
                 val roleIcon = when (account.role) {
                     UserRole.MANAGEMENT -> Icons.Filled.AdminPanelSettings
                     UserRole.TEACHER -> Icons.Filled.School
@@ -458,7 +531,7 @@ private fun LoginFormColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.medium)
-                        .clickable { onFillCredentials(account.email, account.password) }
+                        .clickable { onFillCredentials(account.mobileNumber, account.sampleHintPassword) }
                         .testTag("role_sandbox_card_${account.role.dbValue}"),
                 ) {
                     Row(
@@ -489,7 +562,7 @@ private fun LoginFormColumn(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = account.email,
+                                text = account.displayMobile,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

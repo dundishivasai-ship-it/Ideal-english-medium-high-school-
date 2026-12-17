@@ -130,11 +130,14 @@ object Phase3SandboxStore {
         )
     }
 
-    fun getTeacherAssignments(teacherEmail: String): Pair<String, List<TeacherScopedAssignment>> {
+    fun getTeacherAssignments(teacherIdentifier: String): Pair<String, List<TeacherScopedAssignment>> {
         ensureSeeded()
         val snap = Phase2SandboxStore.snapshot()
-        val teacher = snap.teachers.firstOrNull { it.email.equals(teacherEmail, ignoreCase = true) }
-            ?: snap.teachers.first()
+        val normPhone = com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile(teacherIdentifier)
+        val teacher = snap.teachers.firstOrNull { t ->
+            t.email.equals(teacherIdentifier, ignoreCase = true) ||
+                (normPhone != null && com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile(t.contactNumber) == normPhone)
+        } ?: snap.teachers.first()
         val scoped = teacher.assignments.map {
             TeacherScopedAssignment(
                 id = it.id,
@@ -156,7 +159,7 @@ object Phase3SandboxStore {
         ensureSeeded()
         val allowedSectionIds = assignments.map { it.sectionId }.toSet()
         return Phase2SandboxStore.snapshot().students
-            .filter { !it.isArchived && it.sectionId in allowedSectionIds }
+            .filter { it.isActiveEnrollment && it.sectionId in allowedSectionIds }
             .map {
                 TeacherScopedStudent(
                     id = it.id,
@@ -171,7 +174,7 @@ object Phase3SandboxStore {
     fun loadAttendanceRoster(sectionId: String, date: String): List<AttendanceRosterItem> {
         ensureSeeded()
         val students = Phase2SandboxStore.snapshot().students
-            .filter { !it.isArchived && it.sectionId == sectionId }
+            .filter { it.isActiveEnrollment && it.sectionId == sectionId }
             .sortedBy { it.fullName }
 
         return students.map { stu ->
@@ -238,7 +241,7 @@ object Phase3SandboxStore {
     fun getSectionAttendanceStats(sectionId: String): List<StudentAttendanceStats> {
         ensureSeeded()
         val students = Phase2SandboxStore.snapshot().students
-            .filter { !it.isArchived && it.sectionId == sectionId }
+            .filter { it.isActiveEnrollment && it.sectionId == sectionId }
         return students.map { stu ->
             val recs = attendanceRecords.filter { it.studentId == stu.id }
             val present = recs.count { it.status == AttendanceStatus.PRESENT || it.status == AttendanceStatus.LATE }
@@ -340,7 +343,7 @@ object Phase3SandboxStore {
     fun loadMarkEntries(examSubject: ExamSubjectItem, allowedSectionIds: Set<String>): List<StudentMarkEntry> {
         ensureSeeded()
         val students = Phase2SandboxStore.snapshot().students
-            .filter { !it.isArchived && it.classId == examSubject.classId && it.sectionId in allowedSectionIds }
+            .filter { it.isActiveEnrollment && it.classId == examSubject.classId && it.sectionId in allowedSectionIds }
             .sortedBy { it.fullName }
 
         return students.map { stu ->

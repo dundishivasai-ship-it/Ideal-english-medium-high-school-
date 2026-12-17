@@ -8,6 +8,7 @@ import com.example.domain.model.AdminReportsState
 import com.example.domain.model.ErpReportType
 import com.example.domain.model.FeeManagementState
 import com.example.domain.model.ManagementDirectoryState
+import com.example.domain.model.NewUserAccountDraft
 import com.example.domain.model.SchoolSettingsConfig
 import com.example.domain.model.UserRole
 import com.example.domain.model.UserSession
@@ -56,12 +57,42 @@ class AdminReportsViewModel(
         _state.update { it.copy(activeReport = preview) }
     }
 
-    fun saveSchoolSettings(session: UserSession, config: SchoolSettingsConfig) {
+    fun saveSchoolSettings(
+        session: UserSession,
+        config: SchoolSettingsConfig,
+        onPrincipalNameSynced: (String) -> Unit = {},
+    ) {
         viewModelScope.launch {
             _state.update { it.copy(isSubmitting = true, errorMessage = null) }
             repository.saveSchoolSettings(session, config)
                 .onSuccess {
-                    _state.update { it.copy(isSubmitting = false, feedbackMessage = "School settings & grading scale saved.") }
+                    onPrincipalNameSynced(config.principalName.trim())
+                    _state.update { it.copy(isSubmitting = false, feedbackMessage = "School settings & Principal name saved.") }
+                    loadAdminData(session)
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isSubmitting = false, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun updatePrincipalName(
+        session: UserSession,
+        newPrincipalName: String,
+        onUpdated: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSubmitting = true, errorMessage = null) }
+            repository.updatePrincipalName(session, _state.value.schoolSettings?.id, newPrincipalName)
+                .onSuccess { cleanName ->
+                    onUpdated(cleanName)
+                    _state.update {
+                        it.copy(
+                            isSubmitting = false,
+                            schoolSettings = it.schoolSettings?.copy(principalName = cleanName),
+                            feedbackMessage = "Principal name updated to $cleanName.",
+                        )
+                    }
                     loadAdminData(session)
                 }
                 .onFailure { err ->
@@ -97,6 +128,49 @@ class AdminReportsViewModel(
             repository.updateUserRole(session, roleId, newRole)
                 .onSuccess {
                     _state.update { it.copy(isSubmitting = false, feedbackMessage = "Role permission updated.") }
+                    loadAdminData(session)
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isSubmitting = false, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun setAccountActive(session: UserSession, roleId: String, userId: String, active: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSubmitting = true, errorMessage = null) }
+            repository.setAccountActive(session, roleId, userId, active)
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            isSubmitting = false,
+                            feedbackMessage = if (active) "Account authorized." else "Account suspended.",
+                        )
+                    }
+                    loadAdminData(session)
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isSubmitting = false, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun createAuthorizedAccount(
+        session: UserSession,
+        draft: NewUserAccountDraft,
+        onSuccess: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSubmitting = true, errorMessage = null) }
+            repository.createAuthorizedAccount(session, draft)
+                .onSuccess { created ->
+                    onSuccess()
+                    _state.update {
+                        it.copy(
+                            isSubmitting = false,
+                            feedbackMessage = "Authorized ${created.role.displayLabel} account created for ${created.fullName}.",
+                        )
+                    }
                     loadAdminData(session)
                 }
                 .onFailure { err ->

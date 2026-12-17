@@ -5,14 +5,34 @@ import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
 data class PasswordSignInRequest(
-    @Json(name = "email") val email: String,
+    @Json(name = "phone") val phone: String? = null,
+    @Json(name = "email") val email: String? = null,
     @Json(name = "password") val password: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateUserPasswordRequest(
+    @Json(name = "password") val password: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class PhoneRecoveryOtpRequest(
+    @Json(name = "phone") val phone: String,
+    @Json(name = "create_user") val createUser: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class PhoneRecoveryVerifyRequest(
+    @Json(name = "phone") val phone: String,
+    @Json(name = "token") val token: String,
+    @Json(name = "type") val type: String = "sms",
 )
 
 @JsonClass(generateAdapter = true)
 data class SupabaseAuthUserDto(
     @Json(name = "id") val id: String,
     @Json(name = "email") val email: String? = null,
+    @Json(name = "phone") val phone: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -29,6 +49,7 @@ data class ProfileDto(
     @Json(name = "id") val id: String,
     @Json(name = "full_name") val fullName: String,
     @Json(name = "email") val email: String? = null,
+    @Json(name = "phone") val phone: String? = null,
     @Json(name = "is_active") val isActive: Boolean = true,
 )
 
@@ -41,6 +62,7 @@ data class UserRoleDto(
 @JsonClass(generateAdapter = true)
 data class SchoolSettingsDto(
     @Json(name = "school_name") val schoolName: String,
+    @Json(name = "principal_name") val principalName: String? = null,
     @Json(name = "currency_symbol") val currencySymbol: String = "₹",
 )
 

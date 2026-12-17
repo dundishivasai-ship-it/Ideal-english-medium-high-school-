@@ -47,14 +47,13 @@ object Phase4SandboxStore {
         consentUpdatedAt = null,
     )
 
-    fun getLinkedChildren(parentEmail: String): List<ParentChildProfile> {
+    fun getLinkedChildren(parentIdentifier: String): List<ParentChildProfile> {
         val snap = Phase2SandboxStore.snapshot()
-        val parent = snap.parents.firstOrNull { it.email.equals(parentEmail, ignoreCase = true) }
-            ?: return emptyList()
+        val parent = findParent(snap, parentIdentifier) ?: return emptyList()
 
         val linkedIds = parent.linkedStudents.map { it.studentId }.toSet()
         return snap.students
-            .filter { !it.isArchived && it.id in linkedIds }
+            .filter { it.isActiveEnrollment && it.id in linkedIds }
             .map { stu ->
                 ParentChildProfile(
                     studentId = stu.id,
@@ -71,6 +70,29 @@ object Phase4SandboxStore {
                     emergencyContact = stu.emergencyContact,
                 )
             }
+    }
+
+    fun getTransferredLinkedChildrenNotices(parentIdentifier: String): List<String> {
+        val snap = Phase2SandboxStore.snapshot()
+        val parent = findParent(snap, parentIdentifier) ?: return emptyList()
+        val linkedIds = parent.linkedStudents.map { it.studentId }.toSet()
+        return snap.students
+            .filter { !it.isActiveEnrollment && it.id in linkedIds }
+            .map { stu ->
+                val tcSuffix = stu.transferCertificate?.tcNumber?.let { " (TC: $it)" }.orEmpty()
+                "${stu.fullName} [${stu.admissionNumber}]$tcSuffix — Status: ${stu.status.label}. Active portal access is restricted."
+            }
+    }
+
+    private fun findParent(
+        snap: com.example.domain.model.ManagementDirectoryState,
+        parentIdentifier: String,
+    ): com.example.domain.model.ParentRecord? {
+        val normPhone = com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile(parentIdentifier)
+        return snap.parents.firstOrNull { p ->
+            p.email.equals(parentIdentifier, ignoreCase = true) ||
+                (normPhone != null && com.example.core.security.PhoneNumberNormalizer.normalizeIndianMobile(p.mobileNumber) == normPhone)
+        }
     }
 
     fun getAttendanceSummary(studentId: String): ParentChildAttendanceSummary {

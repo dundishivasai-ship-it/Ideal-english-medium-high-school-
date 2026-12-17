@@ -8,6 +8,7 @@ import com.example.domain.model.FeeManagementState
 import com.example.domain.model.FeePaymentRecord
 import com.example.domain.model.FeeStructureItem
 import com.example.domain.model.GradeBand
+import com.example.domain.model.NewUserAccountDraft
 import com.example.domain.model.PaymentMethodOption
 import com.example.domain.model.PaymentModeOption
 import com.example.domain.model.PaymentStatusOption
@@ -131,6 +132,7 @@ object Phase5And6SandboxStore {
     private var schoolSettings = SchoolSettingsConfig(
         id = "settings-sample-1",
         schoolName = "Ideal English Medium High School",
+        principalName = "Dr. Ananya Rao",
         medium = "English",
         currencyCode = "INR",
         currencySymbol = "₹",
@@ -170,12 +172,6 @@ object Phase5And6SandboxStore {
         ActivityLogSummary("aud-3", "RLS & Role Policies Active (Management, Teacher, Parent)", "user_roles", "Verified"),
     )
 
-    private val permissions = mutableListOf(
-        UserPermissionRecord("ur-1", "00000000-0000-0000-0000-000000000001", "Dr. Ananya Rao (Sample Principal)", "principal@idealschool.example", UserRole.MANAGEMENT, true),
-        UserPermissionRecord("ur-2", "00000000-0000-0000-0000-000000000002", "Mr. Karthik Nair (Sample Teacher)", "teacher@idealschool.example", UserRole.TEACHER, true),
-        UserPermissionRecord("ur-3", "00000000-0000-0000-0000-000000000003", "Mrs. Meera Kulkarni (Sample Parent)", "parent@idealschool.example", UserRole.PARENT, true),
-    )
-
     private val managementTimetable = mutableListOf(
         TimetableSlotItem("tt-1", 1, 1, "09:00", "09:45", "6th", "A", "English", "Ms. Priya Sharma (Sample)"),
         TimetableSlotItem("tt-2", 1, 2, "09:45", "10:30", "6th", "A", "Mathematics", "Mr. Karthik Nair (Sample)"),
@@ -185,7 +181,7 @@ object Phase5And6SandboxStore {
 
     fun syncAccountsFromStudents() {
         val snap = Phase2SandboxStore.snapshot()
-        snap.students.filter { !it.isArchived }.forEach { stu ->
+        snap.students.filter { it.isActiveEnrollment }.forEach { stu ->
             if (accounts.none { it.studentId == stu.id && it.academicYearId == stu.academicYearId }) {
                 val classTotal = structures
                     .filter { it.classId == stu.classId && it.academicYearId == stu.academicYearId }
@@ -413,9 +409,22 @@ object Phase5And6SandboxStore {
     fun getSchoolSettings(): SchoolSettingsConfig = schoolSettings
 
     fun updateSchoolSettings(updated: SchoolSettingsConfig): SchoolSettingsConfig {
-        schoolSettings = updated
-        logAudit("Updated school settings & ${updated.gradeScale.size} grade bands", "school_settings")
+        val cleanPrincipal = updated.principalName.trim().ifBlank { schoolSettings.principalName }
+        schoolSettings = updated.copy(principalName = cleanPrincipal)
+        SampleSandboxData.syncPrincipalDisplayName(cleanPrincipal)
+        logAudit("Updated school settings (Principal: $cleanPrincipal, ${updated.gradeScale.size} grade bands)", "school_settings")
         return schoolSettings
+    }
+
+    fun updatePrincipalName(newPrincipalName: String): Result<SchoolSettingsConfig> {
+        val clean = newPrincipalName.trim()
+        if (clean.length < 2) {
+            return Result.failure(IllegalArgumentException("Please enter a valid Principal name."))
+        }
+        schoolSettings = schoolSettings.copy(principalName = clean)
+        SampleSandboxData.syncPrincipalDisplayName(clean)
+        logAudit("Updated Principal name to $clean", "school_settings")
+        return Result.success(schoolSettings)
     }
 
     fun listAnnouncements(): List<AnnouncementSummary> = announcements.toList()
@@ -434,16 +443,18 @@ object Phase5And6SandboxStore {
 
     fun listAuditLogs(): List<ActivityLogSummary> = auditLogs.toList()
 
-    fun listPermissions(): List<UserPermissionRecord> = permissions.toList()
+    fun listPermissions(): List<UserPermissionRecord> = SampleSandboxData.listPermissionRecords()
 
     fun updatePermissionRole(roleId: String, newRole: UserRole) {
-        val idx = permissions.indexOfFirst { it.roleId == roleId }
-        if (idx >= 0) {
-            val old = permissions[idx]
-            permissions[idx] = old.copy(role = newRole)
-            logAudit("Changed role for ${old.fullName} to ${newRole.displayLabel}", "user_roles")
-        }
+        SampleSandboxData.updateRole(roleId, newRole)
     }
+
+    fun setAccountActive(roleId: String, active: Boolean) {
+        SampleSandboxData.setAccountActive(roleId, active)
+    }
+
+    fun createAuthorizedAccount(draft: NewUserAccountDraft): Result<UserPermissionRecord> =
+        SampleSandboxData.createAuthorizedAccount(draft)
 
     fun listTimetable(): List<TimetableSlotItem> =
         managementTimetable.sortedWith(compareBy({ it.dayOfWeek }, { it.periodNumber }))
@@ -481,9 +492,21 @@ object Phase5And6SandboxStore {
 
     fun buildSecurityChecks(isSandbox: Boolean): List<SecurityCheckItem> = listOf(
         SecurityCheckItem(
+            id = "sec-auth",
+            title = "PBKDF2-SHA256 Password Hashing & Login Rate Limiting",
+            detail = "Mobile (+91) + password authentication uses salted PBKDF2-SHA256 hashes, 12-hour session expiry, and 5-attempt lockout protection.",
+            passed = true,
+        ),
+        SecurityCheckItem(
+            id = "sec-tc",
+            title = "Soft-Archive Transfer Protection (No Hard Delete)",
+            detail = "Issued Transfer Certificates mark students as Transferred while preserving all historical attendance, exam, and fee records.",
+            passed = true,
+        ),
+        SecurityCheckItem(
             id = "sec-rls",
-            title = "30-Table Row Level Security (RLS)",
-            detail = "All PostgreSQL tables enforce has_role(), is_management(), is_teacher_assigned_section(), and is_parent_of_student() policies.",
+            title = "Row Level Security (RLS) & Parent Access Guard",
+            detail = "All PostgreSQL tables enforce role policies and automatically restrict parent portal access for transferred students.",
             passed = true,
         ),
         SecurityCheckItem(
@@ -515,6 +538,10 @@ object Phase5And6SandboxStore {
             passed = !isSandbox && SupabaseConfig.isConfigured,
         ),
     )
+
+    fun recordExternalAudit(action: String, entityType: String) {
+        logAudit(action, entityType)
+    }
 
     private fun logAudit(action: String, entityType: String) {
         auditLogs.add(

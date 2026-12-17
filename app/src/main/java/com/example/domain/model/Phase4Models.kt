@@ -97,6 +97,7 @@ data class ParentPortalState(
     val isLoading: Boolean = false,
     val isSubmitting: Boolean = false,
     val children: List<ParentChildProfile> = emptyList(),
+    val transferredStudentNotices: List<String> = emptyList(),
     val selectedChildId: String = "",
     val attendanceSummary: ParentChildAttendanceSummary = ParentChildAttendanceSummary(0, 0, 0, 0, 0, 0.0, emptyList()),
     val homeworkList: List<HomeworkItem> = emptyList(),

@@ -9,6 +9,8 @@ import com.example.domain.model.ParentRelationship
 import com.example.domain.model.StudentDraft
 import com.example.domain.model.StudentRecord
 import com.example.domain.model.TeacherDraft
+import com.example.domain.model.TransferCertificateDraft
+import com.example.domain.model.TransferCertificateRecord
 import com.example.domain.model.UserSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +51,9 @@ class ManagementDirectoryViewModel(
 
     fun nextAdmissionNumber(): String =
         repository.generateUniqueAdmissionNumber(_state.value.students)
+
+    fun nextTcNumber(): String =
+        repository.generateNextTcNumber(_state.value.transferCertificates)
 
     fun clearMessages() {
         _state.update { it.copy(feedbackMessage = null, errorMessage = null) }
@@ -113,6 +118,57 @@ class ManagementDirectoryViewModel(
             repository.loadStudentHistory(session, studentId)
                 .onSuccess { history ->
                     _state.update { it.copy(selectedStudentHistory = history) }
+                }
+        }
+    }
+
+    fun loadStudentSnapshot(session: UserSession, student: StudentRecord) {
+        viewModelScope.launch {
+            repository.loadStudentHistoricalSnapshot(session, student)
+                .onSuccess { snap ->
+                    _state.update {
+                        it.copy(
+                            selectedStudentHistory = snap.academicHistory,
+                            selectedStudentSnapshot = snap,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun issueTransferCertificate(
+        session: UserSession,
+        draft: TransferCertificateDraft,
+        student: StudentRecord,
+        principalName: String,
+        onIssued: (TransferCertificateRecord) -> Unit,
+    ) {
+        if (draft.tcNumber.isBlank() || draft.issueDate.isBlank() || draft.leavingDate.isBlank() || draft.reasonForLeaving.isBlank()) {
+            _state.update {
+                it.copy(errorMessage = "Enter TC Number, issue date, leaving date, and reason for leaving.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isSubmitting = true, errorMessage = null) }
+            repository.issueTransferCertificate(session, draft, student, principalName)
+                .onSuccess { record ->
+                    _state.update {
+                        it.copy(
+                            isSubmitting = false,
+                            feedbackMessage = "TC ${record.tcNumber} issued. ${student.fullName} marked as Transferred (all historical records preserved).",
+                        )
+                    }
+                    onIssued(record)
+                    loadDirectory(session)
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isSubmitting = false,
+                            errorMessage = err.localizedMessage ?: "Unable to issue Transfer Certificate.",
+                        )
+                    }
                 }
         }
     }

@@ -52,13 +52,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.pdf.TransferCertificatePdfGenerator
+import com.example.data.sandbox.Phase5And6SandboxStore
 import com.example.domain.model.ManagementDirectoryState
+import com.example.domain.model.SchoolSettingsConfig
 import com.example.domain.model.StudentDraft
 import com.example.domain.model.StudentRecord
+import com.example.domain.model.StudentStatus
+import com.example.domain.model.TransferCertificateDraft
+import com.example.domain.model.TransferCertificateRecord
 import com.example.domain.model.UserSession
 import com.example.ui.components.ActionConfirmationDialog
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CrimsonContainer
+import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.viewmodel.ManagementDirectoryViewModel
@@ -68,8 +80,10 @@ fun ManagementStudentsScreen(
     session: UserSession,
     directory: ManagementDirectoryState,
     viewModel: ManagementDirectoryViewModel,
+    schoolSettings: SchoolSettingsConfig = Phase5And6SandboxStore.getSchoolSettings(),
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedClassId by remember { mutableStateOf<String?>(null) }
     var showArchived by remember { mutableStateOf(false) }
@@ -80,15 +94,35 @@ fun ManagementStudentsScreen(
     var viewingStudent by remember { mutableStateOf<StudentRecord?>(null) }
     var archiveConfirmStudent by remember { mutableStateOf<StudentRecord?>(null) }
     var promoteTargets by remember { mutableStateOf<List<StudentRecord>?>(null) }
+    var issuingTcForStudent by remember { mutableStateOf<StudentRecord?>(null) }
+    var pendingConfirmTransfer by remember { mutableStateOf<Pair<StudentRecord, TransferCertificateDraft>?>(null) }
+    var pendingPdfExportTc by remember { mutableStateOf<TransferCertificateRecord?>(null) }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        val tc = pendingPdfExportTc
+        pendingPdfExportTc = null
+        if (uri != null && tc != null) {
+            TransferCertificatePdfGenerator.writeTransferCertificatePdfToUri(context, uri, tc, schoolSettings)
+                .onSuccess {
+                    Toast.makeText(context, "Saved TC PDF (${tc.tcNumber})", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure {
+                    Toast.makeText(context, it.localizedMessage ?: "Unable to save TC PDF.", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
 
     val filtered = remember(directory.students, searchQuery, selectedClassId, showArchived) {
         directory.students.filter { stu ->
-            val matchesArchive = stu.isArchived == showArchived
+            val matchesArchive = if (showArchived) !stu.isActiveEnrollment else stu.isActiveEnrollment
             val matchesClass = selectedClassId == null || stu.classId == selectedClassId
             val matchesSearch = searchQuery.isBlank() ||
                 stu.fullName.contains(searchQuery, ignoreCase = true) ||
                 stu.admissionNumber.contains(searchQuery, ignoreCase = true) ||
-                stu.parentMobile.contains(searchQuery, ignoreCase = true)
+                stu.parentMobile.contains(searchQuery, ignoreCase = true) ||
+                (stu.transferCertificate?.tcNumber?.contains(searchQuery, ignoreCase = true) == true)
             matchesArchive && matchesClass && matchesSearch
         }
     }
@@ -115,38 +149,95 @@ fun ManagementStudentsScreen(
     }
 
     viewingStudent?.let { stu ->
+        val latest = directory.students.firstOrNull { it.id == stu.id } ?: stu
         StudentDetailDialog(
-            student = stu,
+            student = latest,
             history = directory.selectedStudentHistory,
+            historicalSnapshot = directory.selectedStudentSnapshot?.takeIf { it.studentId == latest.id },
             onEdit = {
                 viewingStudent = null
                 editingDraft = StudentDraft(
-                    id = stu.id,
-                    admissionNumber = stu.admissionNumber,
-                    fullName = stu.fullName,
-                    dateOfBirth = stu.dateOfBirth,
-                    gender = stu.gender,
-                    classId = stu.classId,
-                    sectionId = stu.sectionId,
-                    academicYearId = stu.academicYearId,
-                    admissionDate = stu.admissionDate,
-                    photoUrl = stu.photoUrl,
-                    parentName = stu.parentName,
-                    parentMobile = stu.parentMobile,
-                    address = stu.address,
-                    emergencyContact = stu.emergencyContact,
-                    previousSchool = stu.previousSchool,
+                    id = latest.id,
+                    admissionNumber = latest.admissionNumber,
+                    fullName = latest.fullName,
+                    dateOfBirth = latest.dateOfBirth,
+                    gender = latest.gender,
+                    classId = latest.classId,
+                    sectionId = latest.sectionId,
+                    academicYearId = latest.academicYearId,
+                    admissionDate = latest.admissionDate,
+                    photoUrl = latest.photoUrl,
+                    parentName = latest.parentName,
+                    parentMobile = latest.parentMobile,
+                    address = latest.address,
+                    emergencyContact = latest.emergencyContact,
+                    previousSchool = latest.previousSchool,
                 )
             },
-            onToggleArchive = {
-                viewingStudent = null
-                archiveConfirmStudent = stu
+            onToggleArchive = if (latest.status == StudentStatus.TRANSFERRED) {
+                null
+            } else {
+                {
+                    viewingStudent = null
+                    archiveConfirmStudent = latest
+                }
             },
             onPromote = {
                 viewingStudent = null
-                promoteTargets = listOf(stu)
+                promoteTargets = listOf(latest)
+            },
+            onIssueTc = if (latest.isActiveEnrollment) {
+                {
+                    viewingStudent = null
+                    issuingTcForStudent = latest
+                }
+            } else null,
+            onPrintTc = latest.transferCertificate?.let { tc ->
+                { TransferCertificatePdfGenerator.printTransferCertificate(context, tc, schoolSettings) }
+            },
+            onSaveTcPdf = latest.transferCertificate?.let { tc ->
+                {
+                    pendingPdfExportTc = tc
+                    val safeNo = tc.tcNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    savePdfLauncher.launch("TC_${latest.admissionNumber}_$safeNo.pdf")
+                }
             },
             onDismiss = { viewingStudent = null },
+        )
+    }
+
+    issuingTcForStudent?.let { stu ->
+        IssueTransferCertificateDialog(
+            student = stu,
+            suggestedTcNumber = viewModel.nextTcNumber(),
+            principalName = schoolSettings.principalName,
+            isSubmitting = directory.isSubmitting,
+            onReviewAndConfirm = { draft ->
+                issuingTcForStudent = null
+                pendingConfirmTransfer = stu to draft
+            },
+            onDismiss = { issuingTcForStudent = null },
+        )
+    }
+
+    pendingConfirmTransfer?.let { (stu, draft) ->
+        ActionConfirmationDialog(
+            title = "Confirm Student Transfer & Issue TC?",
+            message = "Issue Transfer Certificate ${draft.tcNumber} for ${stu.fullName} (${stu.admissionNumber})?\n\nThe student will be marked Transferred, removed from active class/attendance lists, and parent portal access for this student will be restricted. Historical attendance, exam, and fee records will be preserved.",
+            confirmLabel = "Confirm Transfer",
+            isDestructive = true,
+            onConfirm = {
+                pendingConfirmTransfer = null
+                viewModel.issueTransferCertificate(
+                    session = session,
+                    draft = draft,
+                    student = stu,
+                    principalName = schoolSettings.principalName,
+                ) { issued ->
+                    TransferCertificatePdfGenerator.printTransferCertificate(context, issued, schoolSettings)
+                }
+            },
+            onDismiss = { pendingConfirmTransfer = null },
         )
     }
 
@@ -252,7 +343,7 @@ fun ManagementStudentsScreen(
                     FilterChip(
                         selected = showArchived,
                         onClick = { showArchived = true; currentPage = 0 },
-                        label = { Text("Archived") },
+                        label = { Text("Transferred & Archived") },
                     )
                 }
                 item {
@@ -329,7 +420,7 @@ fun ManagementStudentsScreen(
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.medium)
                         .clickable {
-                            viewModel.loadStudentHistory(session, stu.id)
+                            viewModel.loadStudentSnapshot(session, stu)
                             viewingStudent = stu
                         }
                         .testTag("student_card_${stu.admissionNumber}"),
@@ -384,14 +475,19 @@ fun ManagementStudentsScreen(
                                 )
                             }
                         }
+                        val (chipBg, chipFg) = when (stu.status) {
+                            StudentStatus.ACTIVE -> EmeraldContainer to EmeraldSuccess
+                            StudentStatus.TRANSFERRED -> CrimsonContainer to CrimsonError
+                            StudentStatus.ARCHIVED -> AmberContainer to AmberWarning
+                        }
                         Surface(
-                            color = if (stu.isArchived) AmberContainer else EmeraldContainer,
+                            color = chipBg,
                             shape = MaterialTheme.shapes.extraSmall,
                         ) {
                             Text(
-                                text = "${stu.className}-${stu.sectionName}",
+                                text = if (stu.status == StudentStatus.TRANSFERRED) "TC • ${stu.className}" else "${stu.className}-${stu.sectionName}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (stu.isArchived) AmberWarning else EmeraldSuccess,
+                                color = chipFg,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )

@@ -22,13 +22,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Upgrade
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -58,8 +63,16 @@ import com.example.domain.model.GenderOption
 import com.example.domain.model.ManagementDirectoryState
 import com.example.domain.model.StudentAcademicHistoryItem
 import com.example.domain.model.StudentDraft
+import com.example.domain.model.StudentHistoricalSnapshot
 import com.example.domain.model.StudentRecord
+import com.example.domain.model.StudentStatus
 import com.example.ui.components.ErpDropdownSelector
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CrimsonContainer
+import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldSuccess
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -271,16 +284,46 @@ fun StudentAdmissionDialog(
 fun StudentDetailDialog(
     student: StudentRecord,
     history: List<StudentAcademicHistoryItem>,
-    onEdit: () -> Unit,
-    onToggleArchive: () -> Unit,
-    onPromote: () -> Unit,
+    historicalSnapshot: StudentHistoricalSnapshot? = null,
+    onEdit: (() -> Unit)? = null,
+    onToggleArchive: (() -> Unit)? = null,
+    onPromote: (() -> Unit)? = null,
+    onIssueTc: (() -> Unit)? = null,
+    onPrintTc: (() -> Unit)? = null,
+    onSaveTcPdf: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
+    val (statusBg, statusFg) = when (student.status) {
+        StudentStatus.ACTIVE -> EmeraldContainer to EmeraldSuccess
+        StudentStatus.TRANSFERRED -> CrimsonContainer to CrimsonError
+        StudentStatus.ARCHIVED -> AmberContainer to AmberWarning
+    }
+    val tc = historicalSnapshot?.transferCertificate ?: student.transferCertificate
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Column {
-                Text(student.fullName, style = MaterialTheme.typography.titleLarge)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = student.fullName,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(color = statusBg, shape = MaterialTheme.shapes.extraSmall) {
+                        Text(
+                            text = student.status.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusFg,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
                 Text(
                     text = "${student.admissionNumber} • Class ${student.className}-${student.sectionName}",
                     style = MaterialTheme.typography.bodySmall,
@@ -305,6 +348,78 @@ fun StudentDetailDialog(
                 DetailRow("Address", student.address)
                 if (student.previousSchool.isNotBlank()) {
                     DetailRow("Previous School", student.previousSchool)
+                }
+
+                if (tc != null) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Card(
+                        shape = MaterialTheme.shapes.small,
+                        colors = CardDefaults.cardColors(containerColor = CrimsonContainer.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, CrimsonError.copy(alpha = 0.4f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Description, contentDescription = null, tint = CrimsonError, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Transfer Certificate Issued", style = MaterialTheme.typography.titleSmall, color = CrimsonError)
+                            }
+                            DetailRow("TC Number", tc.tcNumber)
+                            DetailRow("Issue Date", tc.issueDate)
+                            DetailRow("Leaving Date", tc.leavingDate)
+                            DetailRow("Reason", tc.reasonForLeaving)
+                            DetailRow("Conduct", tc.conduct)
+                            DetailRow("Principal", tc.principalNameSnapshot)
+                            if (onPrintTc != null || onSaveTcPdf != null) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (onPrintTc != null) {
+                                        Button(onClick = onPrintTc, modifier = Modifier.weight(1f)) {
+                                            Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Print TC")
+                                        }
+                                    }
+                                    if (onSaveTcPdf != null) {
+                                        OutlinedButton(onClick = onSaveTcPdf, modifier = Modifier.weight(1f)) {
+                                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Save PDF")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (historicalSnapshot != null) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Text("Preserved Historical Records", style = MaterialTheme.typography.titleSmall)
+                    DetailRow(
+                        "Attendance Preserved",
+                        if (historicalSnapshot.totalAttendanceDays == 0) "No entries logged"
+                        else "${historicalSnapshot.presentOrLateDays}/${historicalSnapshot.totalAttendanceDays} days (${String.format(Locale.US, "%.1f%%", historicalSnapshot.attendancePercentage)})"
+                    )
+                    historicalSnapshot.feeAccount?.let { fee ->
+                        DetailRow("Total Fee / Paid", "₹${fee.netPayableInr.toInt()} / ₹${fee.paidInr.toInt()}")
+                        DetailRow("Fee Balance", "₹${fee.pendingInr.toInt()}")
+                    }
+                    DetailRow("Payment Receipts", "${historicalSnapshot.payments.size} record(s)")
+                    if (historicalSnapshot.examSummaries.isNotEmpty()) {
+                        historicalSnapshot.examSummaries.forEach { summary ->
+                            Text(
+                                text = "• $summary",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
@@ -358,26 +473,32 @@ fun StudentDetailDialog(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Edit")
-                    }
-                    OutlinedButton(onClick = onToggleArchive, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = if (student.isArchived) Icons.Filled.Restore else Icons.Filled.Archive,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (student.isArchived) "Restore" else "Archive")
+                if (onEdit != null || onToggleArchive != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onEdit != null) {
+                            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit")
+                            }
+                        }
+                        if (onToggleArchive != null && student.status != StudentStatus.TRANSFERRED) {
+                            OutlinedButton(onClick = onToggleArchive, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = if (student.isArchived) Icons.Filled.Restore else Icons.Filled.Archive,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (student.isArchived) "Restore" else "Archive")
+                            }
+                        }
                     }
                 }
-                if (!student.isArchived) {
+                if (student.isActiveEnrollment && onPromote != null) {
                     Button(
                         onClick = onPromote,
                         modifier = Modifier.fillMaxWidth().testTag("promote_student_button"),
@@ -385,6 +506,17 @@ fun StudentDetailDialog(
                         Icon(Icons.Filled.Upgrade, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Promote to Next Academic Year")
+                    }
+                }
+                if (student.isActiveEnrollment && onIssueTc != null) {
+                    Button(
+                        onClick = onIssueTc,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.fillMaxWidth().testTag("profile_issue_tc_button"),
+                    ) {
+                        Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Issue Transfer Certificate (TC)")
                     }
                 }
             }
